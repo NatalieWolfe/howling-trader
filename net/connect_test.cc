@@ -111,7 +111,7 @@ private:
 };
 
 TEST(WebsocketTest, ConfiguresKeepaliveAndRoundTripsMessages) {
-  testing::self_signed_cert cert = testing::generate_self_signed_cert();
+  auto cert = testing::make_self_signed_cert();
   loopback_tls_server server{cert, [](loopback_tls_server&, server_ws& ws) {
                                beast::flat_buffer buffer;
                                ws.read(buffer);
@@ -168,7 +168,7 @@ TEST(WebsocketTest, ConfiguresKeepaliveAndRoundTripsMessages) {
 }
 
 TEST(WebsocketTest, InvalidKeepaliveOptionThrowsSystemError) {
-  testing::self_signed_cert cert = testing::generate_self_signed_cert();
+  auto cert = testing::make_self_signed_cert();
   loopback_tls_server server{cert, [](loopback_tls_server& srv, server_ws&) {
                                srv.wait_until_released();
                              }};
@@ -191,7 +191,7 @@ TEST(WebsocketTest, InvalidKeepaliveOptionThrowsSystemError) {
 }
 
 TEST(WebsocketTest, SilentPeerTriggersReadTimeout) {
-  testing::self_signed_cert cert = testing::generate_self_signed_cert();
+  auto cert = testing::make_self_signed_cert();
   loopback_tls_server server{cert, [](loopback_tls_server& srv, server_ws&) {
                                // Hold the socket open silently without sending
                                // any frames.
@@ -227,7 +227,7 @@ TEST(WebsocketTest, SilentPeerTriggersReadTimeout) {
 }
 
 TEST(WebsocketTest, CancelFromAnotherThreadUnblocksSilentReadImmediately) {
-  testing::self_signed_cert cert = testing::generate_self_signed_cert();
+  auto cert = testing::make_self_signed_cert();
   loopback_tls_server server{cert, [](loopback_tls_server& srv, server_ws&) {
                                srv.wait_until_released();
                              }};
@@ -263,7 +263,7 @@ TEST(WebsocketTest, CancelFromAnotherThreadUnblocksSilentReadImmediately) {
 TEST(
     WebsocketTest,
     ParentCancellationFromAnotherThreadUnblocksSilentReadImmediately) {
-  testing::self_signed_cert cert = testing::generate_self_signed_cert();
+  auto cert = testing::make_self_signed_cert();
   loopback_tls_server server{cert, [](loopback_tls_server& srv, server_ws&) {
                                srv.wait_until_released();
                              }};
