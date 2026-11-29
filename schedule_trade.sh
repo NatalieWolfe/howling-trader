@@ -253,7 +253,7 @@ main() {
       --database=postgres \
       --bao_token=root \
       --logging_always_flush
-  ) 2>&1 | tee "$raw_log"
+  ) 2>&1 | tee -i "$raw_log"
   local exec_exit_code=${PIPESTATUS[0]}
   set -e
 
