@@ -212,7 +212,7 @@ Json::Value get_streamer_info(const cancellation& cancel) {
   std::unique_ptr<net::connection> api_conn =
       net::make_connection(user_pref_url);
   std::string bearer_token = token_manager::get_instance().get_bearer_token(
-      /*clear_cache=*/false, std::chrono::minutes(5), cancel);
+      /*clear_cache=*/false, /*timeout=*/std::chrono::minutes(5), cancel);
   Json::Value root = send_request(api_conn, bearer_token, user_pref_url);
   Json::Value streamer_info = Json::nullValue;
 
@@ -238,7 +238,7 @@ streamer_session_info fetch_default_session_info(const cancellation& cancel) {
       .channel = streamer_info["schwabClientChannel"].asString(),
       .function_id = streamer_info["schwabClientFunctionId"].asString(),
       .bearer_token = token_manager::get_instance().get_bearer_token(
-          /*clear_cache=*/false, std::chrono::minutes(5), cancel),
+          /*clear_cache=*/false, /*timeout=*/std::chrono::minutes(5), cancel),
   };
 }
 

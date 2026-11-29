@@ -242,7 +242,7 @@ TEST_F(AuthenticateTest, AbortsImmediatelyWhenAlreadyCancelled) {
   const auto start = std::chrono::steady_clock::now();
   EXPECT_THROW(
       _manager->get_bearer_token(
-          /*clear_cache=*/false, std::chrono::seconds(10), cancel),
+          /*clear_cache=*/false, /*timeout=*/std::chrono::seconds(10), cancel),
       std::runtime_error);
   const auto elapsed = std::chrono::steady_clock::now() - start;
   EXPECT_LT(elapsed, std::chrono::seconds(1));
@@ -259,7 +259,7 @@ TEST_F(AuthenticateTest, AbortsPromptlyWhenCancelledWhileWaiting) {
   const auto start = std::chrono::steady_clock::now();
   EXPECT_THROW(
       _manager->get_bearer_token(
-          /*clear_cache=*/false, std::chrono::seconds(10), cancel),
+          /*clear_cache=*/false, /*timeout=*/std::chrono::seconds(10), cancel),
       std::runtime_error);
   const auto elapsed = std::chrono::steady_clock::now() - start;
   EXPECT_LT(elapsed, std::chrono::seconds(1));
@@ -281,7 +281,7 @@ TEST_F(AuthenticateTest, AbortsPromptlyOnShutdownSignal) {
   const auto start = std::chrono::steady_clock::now();
   EXPECT_THROW(
       _manager->get_bearer_token(
-          /*clear_cache=*/false, std::chrono::seconds(10)),
+          /*clear_cache=*/false, /*timeout=*/std::chrono::seconds(10)),
       std::runtime_error);
   const auto elapsed = std::chrono::steady_clock::now() - start;
   EXPECT_LT(elapsed, std::chrono::seconds(1));

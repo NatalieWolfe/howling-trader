@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -18,6 +17,7 @@
 #include "absl/time/time.h"
 #include "api/schwab/connect.h"
 #include "api/schwab/oauth.h"
+#include "functional/retry.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/grpcpp.h"
 #include "grpcpp/security/credentials.h"
@@ -31,8 +31,8 @@
 #include "services/oauth/proto/auth_service.pb.h"
 #include "services/registry/registry.h"
 #include "signaling/cancellation.h"
-#include "signaling/signal_handler.h"
 #include "time/conversion.h"
+#include "time/wait.h"
 
 ABSL_FLAG(
     absl::Duration,
@@ -56,13 +56,6 @@ constexpr double BACKOFF_RATE = 1.1;
 constexpr std::chrono::milliseconds CANCEL_POLL_INTERVAL{100};
 
 static token_manager* alternate_singleton = nullptr;
-
-bool is_cancelled(
-    std::optional<std::reference_wrapper<const cancellation>> cancel) noexcept {
-  if (cancel) return cancel->get().is_cancelled();
-  return signal_handler::is_initialized() &&
-      signal_handler::instance().has_received_signal();
-}
 
 auto auth_token_cache_ttl() {
   return to_std_chrono(absl::GetFlag(FLAGS_auth_token_cache_ttl));
@@ -113,30 +106,19 @@ public:
     if (!_refresher) _refresher = std::make_unique<real_token_refresher>();
   }
 
-  ~implementation() {
-    {
-      std::lock_guard lock{_pump_mutex};
-      _continue_pumping = false;
-    }
-    _pump_cv.notify_all();
-  }
+  ~implementation() { _pump_cancel.cancel(); }
 
   std::string check_cache(bool clear_cache);
 
   template <typename Rep, typename Period>
   std::string wait_for(
-      std::chrono::duration<Rep, Period> timeout,
-      std::optional<std::reference_wrapper<const cancellation>> cancel =
-          std::nullopt) {
-    if (is_cancelled(cancel)) return {};
+      std::chrono::duration<Rep, Period> timeout, const cancellation& cancel) {
+    if (cancel.is_cancelled()) return {};
 
-    cancellation::callback_registration cancel_reg;
-    if (cancel) {
-      cancel_reg = cancel->get().on_cancel([this]() {
-        std::lock_guard lock{_mutex};
-        _token_refreshed.notify_all();
-      });
-    }
+    cancellation::callback_registration cancel_reg = cancel.on_cancel([this]() {
+      std::lock_guard lock{_mutex};
+      _token_refreshed.notify_all();
+    });
 
     const auto now = std::chrono::steady_clock::now();
     const auto steady_timeout =
@@ -149,7 +131,7 @@ public:
         : now + steady_timeout;
 
     std::unique_lock lock{_mutex};
-    while (_cached_token.empty() && !is_cancelled(cancel)) {
+    while (_cached_token.empty() && !cancel.is_cancelled()) {
       const auto current = std::chrono::steady_clock::now();
       if (current >= deadline) break;
       const auto remaining = deadline - current;
@@ -158,10 +140,9 @@ public:
           std::chrono::duration_cast<std::chrono::steady_clock::duration>(
               CANCEL_POLL_INTERVAL));
       _token_refreshed.wait_for(lock, slice, [&]() {
-        return !_cached_token.empty() || is_cancelled(cancel);
+        return !_cached_token.empty() || cancel.is_cancelled();
       });
     }
-    if (is_cancelled(cancel)) return {};
     return _cached_token;
   }
 
@@ -174,13 +155,10 @@ private:
   void _pump();
   void _request_login_notification();
 
-  int _pump_failure_count = 0;
   std::unique_ptr<AuthService::StubInterface> _auth_stub;
   database& _db;
   std::unique_ptr<token_refresher> _refresher;
-  std::mutex _pump_mutex;
-  std::condition_variable _pump_cv;
-  bool _continue_pumping = true;
+  cancellation _pump_cancel;
   std::mutex _mutex;
   std::string _cached_token;
   std::string _cached_refresh_token;
@@ -202,21 +180,12 @@ std::string token_manager::implementation::check_cache(bool clear_cache) {
 
 void token_manager::implementation::_start_pump() {
   _pump_thread = std::jthread{[this]() {
-    while (true) {
-      {
-        std::lock_guard lock{_pump_mutex};
-        if (!_continue_pumping) break;
-      }
+    while (!_pump_cancel.is_cancelled()) {
       if (system_clock::now() > _cache_expiration) _pump();
-      const auto sleep_duration = auth_token_pump_period() *
-          std::pow(BACKOFF_RATE, _pump_failure_count);
-      std::unique_lock lock{_pump_mutex};
-      _pump_cv.wait_for(
-          lock,
-          std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-              sleep_duration),
-          [this]() { return !_continue_pumping; });
-      if (!_continue_pumping) break;
+      if (howling::wait_for(auth_token_pump_period(), _pump_cancel) ==
+          wait_result::CANCELLED) {
+        break;
+      }
     }
   }};
 }
@@ -237,35 +206,55 @@ void token_manager::implementation::_pump() {
     refresh_token = _cached_refresh_token;
   }
 
-  if (refresh_token.empty() || _pump_failure_count > 10) {
-    _pump_failure_count = 0;
+  if (refresh_token.empty()) {
     check_cache(/*clear_cache=*/true);
     _request_login_notification();
-  } else {
-    try {
-      schwab::oauth_tokens tokens = _refresher->refresh_tokens(refresh_token);
-      if (tokens.refresh_token != refresh_token) {
-        _db.save_refresh_token(SERVICE_NAME, tokens.refresh_token).get();
-      }
+    return;
+  }
 
-      {
-        std::lock_guard<std::mutex> lock(_mutex);
-        _cached_token = tokens.access_token;
-        _cache_expiration = system_clock::now() + auth_token_cache_ttl();
-        _token_refreshed.notify_all();
-        _pump_failure_count = 0;
-        return;
+  const auto pump_period =
+      std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+          auth_token_pump_period());
+  backoff_options options{
+      .initial_delay = pump_period,
+      .maximum_delay = pump_period * 3,
+      .deadline = pump_period * 16,
+      .exponent = BACKOFF_RATE,
+      .cancel = _pump_cancel,
+  };
+
+  try {
+    schwab::oauth_tokens tokens = backoff(options, [&]() {
+      try {
+        return _refresher->refresh_tokens(refresh_token);
+      } catch (const auth_rejected_error&) {
+        throw;
+      } catch (const std::exception& e) {
+        LOG(WARNING) << "Failed to refresh token: " << e.what();
+        throw retriable_error{e.what()};
       }
-    } catch (const auth_rejected_error& e) {
-      LOG(WARNING) << "Authentication rejected by Schwab (permanent failure): "
-                   << e.what();
-      _pump_failure_count = 0;
-      check_cache(/*clear_cache=*/true);
-      _request_login_notification();
-    } catch (const std::exception& e) {
-      ++_pump_failure_count;
-      LOG(WARNING) << "Failed to refresh token: " << e.what();
+    });
+    if (tokens.refresh_token != refresh_token) {
+      _db.save_refresh_token(SERVICE_NAME, tokens.refresh_token).get();
     }
+
+    std::lock_guard<std::mutex> lock(_mutex);
+    _cached_token = tokens.access_token;
+    _cache_expiration = system_clock::now() + auth_token_cache_ttl();
+    _token_refreshed.notify_all();
+  } catch (const retry_cancelled_error&) {
+    return;
+  } catch (const auth_rejected_error& e) {
+    LOG(WARNING) << "Authentication rejected by Schwab (permanent failure): "
+                 << e.what();
+    check_cache(/*clear_cache=*/true);
+    _request_login_notification();
+  } catch (const retry_exceeded_error& e) {
+    LOG(WARNING) << "Token refresh retries exhausted: " << e.what();
+    check_cache(/*clear_cache=*/true);
+    _request_login_notification();
+  } catch (const std::exception& e) {
+    LOG(WARNING) << "Failed to save refreshed token: " << e.what();
   }
 }
 
@@ -324,17 +313,19 @@ std::string token_manager::get_bearer_token(
     bool clear_cache,
     std::chrono::milliseconds timeout,
     std::optional<std::reference_wrapper<const cancellation>> cancel) {
-  if (is_cancelled(cancel)) {
+  cancellation local_cancel =
+      cancel ? cancellation::with_parent(cancel->get()) : cancellation{};
+  if (local_cancel.is_cancelled()) {
     throw std::runtime_error("Cancelled while waiting for bearer token.");
   }
 
   std::string cache_token = _implementation->check_cache(clear_cache);
   if (!cache_token.empty()) return cache_token;
 
-  cache_token = _implementation->wait_for(timeout, cancel);
+  cache_token = _implementation->wait_for(timeout, local_cancel);
   if (!cache_token.empty()) return cache_token;
 
-  if (is_cancelled(cancel)) {
+  if (local_cancel.is_cancelled()) {
     throw std::runtime_error("Cancelled while waiting for bearer token.");
   }
 

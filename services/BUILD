@@ -8,6 +8,7 @@ cc_library(
     deps = [
         "//api/schwab:connect",
         "//api/schwab:oauth",
+        "//functional:retry",
         "//net:connect",
         "//services:database",
         "//services/db/schema:auth_token",
@@ -16,8 +17,8 @@ cc_library(
         "//services/oauth/proto:auth_service_cc_grpc",
         "//services/registry",
         "//signaling:cancellation",
-        "//signaling:signal_handler",
         "//time:conversion",
+        "//time:wait",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/time",
