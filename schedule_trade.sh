@@ -291,21 +291,19 @@ read."
   if [ ! -x "$agy_bin" ]; then
     agy_bin="agy"
   fi
-  local project_id="37064d7b-9449-451c-859a-208b6ecc1e80"
+  local project_id="howling-trader"
 
   # Preload the execution log in a fresh conversation first (read-only, no shell
   # permissions needed), then resume it interactively with --remote-control so
   # permission prompts (e.g. Docker logs) can be approved remotely and the
   # -i + --remote-control startup race is avoided.
   "$agy_bin" \
-    --app_data_dir=antigravity \
     --project="$project_id" \
     --add-dir /tmp \
     --disable-slash-commands \
     -p "$agy_init_prompt" > /dev/null
 
   "$agy_bin" \
-    --app_data_dir=antigravity \
     --project="$project_id" \
     --add-dir /tmp \
     --remote-control \
