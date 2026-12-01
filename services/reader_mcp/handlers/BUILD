@@ -49,3 +49,33 @@ cc_test(
         "@jsoncpp",
     ],
 )
+
+cc_library(
+    name = "candles_handler",
+    srcs = ["candles_handler.cc"],
+    hdrs = ["candles_handler.h"],
+    deps = [
+        ":timestamp",
+        ":validation",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:json",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "candles_handler_test",
+    srcs = ["candles_handler_test.cc"],
+    deps = [
+        ":candles_handler",
+        ":validation",
+        "//data:stock_cc_proto",
+        "//services/db/reader:mock_reader_db",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
