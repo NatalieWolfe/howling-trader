@@ -359,5 +359,90 @@ TEST(ReaderSqlBuilderTest, BuildsTradesSqlWithNoFilters) {
       0);
 }
 
+TEST(ReaderSqlBuilderTest, BuildsTradingSummaryWithOuterJoinLateralAndCasts) {
+  system_clock::time_point start_time = BASE_TIME;
+  system_clock::time_point end_time = BASE_TIME + seconds{600};
+  summary_query query{
+      .symbol_id = 1,
+      .dry_run = true,
+      .start_time = start_time,
+      .end_time = end_time};
+  reader_internal::built_query built =
+      reader_internal::build_trading_summary_sql(query);
+  EXPECT_THAT(built.sql, HasSubstr("FULL OUTER JOIN candle_agg"));
+  EXPECT_THAT(built.sql, HasSubstr("LEFT JOIN LATERAL"));
+  EXPECT_THAT(built.sql, Not(HasSubstr("ARRAY_AGG")));
+  EXPECT_THAT(built.sql, HasSubstr("buy_notional"));
+  EXPECT_THAT(built.sql, HasSubstr("sell_notional"));
+  EXPECT_THAT(built.sql, HasSubstr("::DOUBLE PRECISION"));
+  EXPECT_THAT(built.sql, HasSubstr("::BIGINT"));
+  EXPECT_THAT(built.sql, HasSubstr("AND symbol = $1"));
+  EXPECT_THAT(built.sql, HasSubstr("AND dry_run = $2"));
+  EXPECT_THAT(built.sql, HasSubstr("AND executed_at >= $3"));
+  EXPECT_THAT(built.sql, HasSubstr("AND opened_at >= $3"));
+  EXPECT_THAT(built.sql, HasSubstr("AND executed_at <= $4"));
+  EXPECT_THAT(built.sql, HasSubstr("AND opened_at <= $4"));
+
+  ASSERT_EQ(built.params.count(), 4);
+  EXPECT_EQ(built.params.types()[0], pg::INT4_OID);
+  EXPECT_EQ(
+      pg::decode_int32(
+          built.params.values()[0], built.params.lengths()[0], pg::INT4_OID),
+      1);
+  EXPECT_EQ(built.params.types()[1], pg::BOOL_OID);
+  EXPECT_TRUE(
+      pg::decode_bool(
+          built.params.values()[1], built.params.lengths()[1], pg::BOOL_OID));
+  EXPECT_EQ(built.params.types()[2], pg::TIMESTAMP_OID);
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          built.params.values()[2],
+          built.params.lengths()[2],
+          pg::TIMESTAMP_OID),
+      start_time);
+  EXPECT_EQ(built.params.types()[3], pg::TIMESTAMP_OID);
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          built.params.values()[3],
+          built.params.lengths()[3],
+          pg::TIMESTAMP_OID),
+      end_time);
+}
+
+TEST(ReaderSqlBuilderTest, BuildsTradingSummaryWithNoAndPartialFilters) {
+  summary_query empty_query{};
+  reader_internal::built_query empty_built =
+      reader_internal::build_trading_summary_sql(empty_query);
+  EXPECT_EQ(empty_built.params.count(), 0);
+  EXPECT_THAT(empty_built.sql, Not(HasSubstr("$1")));
+
+  summary_query partial_query{
+      .dry_run = false,
+      .start_time = BASE_TIME,
+  };
+  reader_internal::built_query partial_built =
+      reader_internal::build_trading_summary_sql(partial_query);
+  EXPECT_THAT(partial_built.sql, HasSubstr("AND dry_run = $1"));
+  EXPECT_THAT(partial_built.sql, HasSubstr("AND executed_at >= $2"));
+  EXPECT_THAT(partial_built.sql, HasSubstr("AND opened_at >= $2"));
+  EXPECT_THAT(partial_built.sql, Not(HasSubstr("AND symbol =")));
+  EXPECT_THAT(partial_built.sql, Not(HasSubstr("<= $")));
+
+  ASSERT_EQ(partial_built.params.count(), 2);
+  EXPECT_EQ(partial_built.params.types()[0], pg::BOOL_OID);
+  EXPECT_FALSE(
+      pg::decode_bool(
+          partial_built.params.values()[0],
+          partial_built.params.lengths()[0],
+          pg::BOOL_OID));
+  EXPECT_EQ(partial_built.params.types()[1], pg::TIMESTAMP_OID);
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          partial_built.params.values()[1],
+          partial_built.params.lengths()[1],
+          pg::TIMESTAMP_OID),
+      BASE_TIME);
+}
+
 } // namespace
 } // namespace howling
