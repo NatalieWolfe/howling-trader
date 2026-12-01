@@ -1,4 +1,5 @@
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("//infrastructure:containers.bzl", "package_binary")
 
 cc_library(
     name = "service",
@@ -31,4 +32,29 @@ cc_test(
         "@googletest//:gtest_main",
         "@jsoncpp",
     ],
+)
+
+cc_binary(
+    name = "server",
+    srcs = ["server.cc"],
+    deps = [
+        ":service",
+        "//environment:init",
+        "//services/db:environment",
+        "//services/db/reader:reader_db",
+        "//services/db/reader:register",
+        "//services/mcp:http_server",
+        "//services/registry",
+        "//signaling:signal_handler",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log",
+        "@boost.asio",
+    ],
+)
+
+package_binary(
+    name = "server_image",
+    binary = ":server",
+    image_name = "howling-reader-mcp",
+    visibility = ["//infrastructure:visibility"],
 )
