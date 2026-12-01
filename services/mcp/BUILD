@@ -7,3 +7,8 @@ cc_library(
     hdrs = ["tool_handler.h"],
     deps = ["@jsoncpp"],
 )
+
+cc_library(
+    name = "resource_handler",
+    hdrs = ["resource_handler.h"],
+)
