@@ -41,6 +41,7 @@ cc_binary(
         "//services/db:postgres_database",
         "//services/db/pg:connection",
         "//services/db/pg:query",
+        "//services/db/schema",
         "//time:conversion",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/flags:parse",

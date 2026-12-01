@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "absl/flags/flag.h"
@@ -19,6 +20,7 @@
 #include "services/db/pg/connection.h"
 #include "services/db/pg/query.h"
 #include "services/db/postgres_database.h"
+#include "services/db/schema/schema.h"
 #include "services/mock_security.h"
 #include "time/conversion.h"
 #include "gmock/gmock.h"
@@ -36,7 +38,12 @@ namespace {
 
 using ::std::chrono::seconds;
 using ::std::chrono::system_clock;
+using ::testing::_;
+using ::testing::Contains;
 using ::testing::HasSubstr;
+using ::testing::IsSupersetOf;
+using ::testing::Not;
+using ::testing::Return;
 using ::testing::ThrowsMessage;
 
 // 1700000100 is evenly divisible by 300 (5-minute UTC boundary).
@@ -645,8 +652,29 @@ TEST_F(PostgresReaderDbTest, ReadsActionsMetadata) {
   EXPECT_EQ(actions[3].name, "SELL");
 }
 
-TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW((void)_reader->read_schema_metadata(), std::logic_error);
+TEST_F(PostgresReaderDbTest, ReadsAllowlistedSchemaMetadataAndExcludesAuth) {
+  EXPECT_CALL(_mock_security, encrypt(_, _))
+      .WillOnce(Return("vault:v1:secret"));
+  _writer->save_refresh_token("schwab", "plaintext-token").get();
+
+  schema_metadata schema = _reader->read_schema_metadata();
+  EXPECT_EQ(schema.schema_version, db_internal::get_schema_version());
+  std::unordered_set<std::string> table_names;
+  for (const table_metadata& table : schema.tables) {
+    EXPECT_FALSE(table.columns.empty());
+    table_names.insert(table.table_name);
+  }
+  EXPECT_THAT(
+      table_names,
+      IsSupersetOf(
+          {"candles",
+           "market",
+           "trades",
+           "v_trades",
+           "enum_symbols",
+           "enum_actions",
+           "howling_version"}));
+  EXPECT_THAT(table_names, Not(Contains("auth_tokens")));
 }
 
 } // namespace
