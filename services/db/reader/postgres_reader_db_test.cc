@@ -635,8 +635,19 @@ TEST_F(PostgresReaderDbTest, ReadsSymbolsCoverageAndTableRowEstimates) {
   EXPECT_EQ(estimates.at("trades"), 2);
 }
 
+TEST_F(PostgresReaderDbTest, ReadsActionsMetadata) {
+  std::vector<action_info> actions = _reader->read_actions_metadata();
+  ASSERT_GE(actions.size(), 4u);
+  EXPECT_EQ(actions[0].id, static_cast<int32_t>(trading::ACTION_UNSPECIFIED));
+  EXPECT_EQ(actions[1].id, static_cast<int32_t>(trading::HOLD));
+  EXPECT_EQ(actions[1].name, "HOLD");
+  EXPECT_EQ(actions[2].id, static_cast<int32_t>(trading::BUY));
+  EXPECT_EQ(actions[2].name, "BUY");
+  EXPECT_EQ(actions[3].id, static_cast<int32_t>(trading::SELL));
+  EXPECT_EQ(actions[3].name, "SELL");
+}
+
 TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW((void)_reader->read_actions_metadata(), std::logic_error);
   EXPECT_THROW((void)_reader->read_schema_metadata(), std::logic_error);
 }
 

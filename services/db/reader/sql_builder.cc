@@ -382,4 +382,11 @@ std::string_view table_estimates_sql() {
     ORDER BY relname ASC)sql";
 }
 
+std::string_view actions_metadata_sql() {
+  return R"sql(
+    SELECT id, name::TEXT
+    FROM enum_actions
+    ORDER BY id ASC)sql";
+}
+
 } // namespace howling::reader_internal
