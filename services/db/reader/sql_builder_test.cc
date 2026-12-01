@@ -1,6 +1,8 @@
 #include "services/db/reader/sql_builder.h"
 
 #include <chrono>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -81,6 +83,141 @@ TEST(ReaderSqlBuilderTest, AppendsTimeRangeGroupByAndPagination) {
       pg::decode_int64(
           built.params.values()[3], built.params.lengths()[3], pg::INT8_OID),
       10);
+}
+
+TEST(ReaderSqlBuilderTest, ValidatesCandlesPaginationAndBucketSeconds) {
+  candle_query bad_limit{.symbol_id = 1, .limit = 0};
+  EXPECT_THROW(
+      (void)reader_internal::build_candles_sql(bad_limit),
+      std::invalid_argument);
+
+  candle_query bad_offset{.symbol_id = 1, .limit = 10, .offset = -1};
+  EXPECT_THROW(
+      (void)reader_internal::build_candles_sql(bad_offset),
+      std::invalid_argument);
+
+  candle_query zero_bucket{
+      .symbol_id = 1, .limit = 10, .offset = 0, .bucket_seconds = 0};
+  EXPECT_THROW(
+      (void)reader_internal::build_candles_sql(zero_bucket),
+      std::invalid_argument);
+
+  candle_query negative_bucket{
+      .symbol_id = 1, .limit = 10, .offset = 0, .bucket_seconds = -60};
+  EXPECT_THROW(
+      (void)reader_internal::build_candles_sql(negative_bucket),
+      std::invalid_argument);
+
+  candle_query overflow_bucket{
+      .symbol_id = 1,
+      .limit = 10,
+      .offset = 0,
+      .bucket_seconds = std::numeric_limits<int64_t>::max() / 1'000'000 + 1};
+  EXPECT_THROW(
+      (void)reader_internal::build_candles_sql(overflow_bucket),
+      std::invalid_argument);
+
+  candle_query max_int64_bucket{
+      .symbol_id = 1,
+      .limit = 10,
+      .offset = 0,
+      .bucket_seconds = std::numeric_limits<int64_t>::max()};
+  EXPECT_THROW(
+      (void)reader_internal::build_candles_sql(max_int64_bucket),
+      std::invalid_argument);
+}
+
+TEST(ReaderSqlBuilderTest, BuildsRawCandlesSqlAndParams) {
+  system_clock::time_point start_time = BASE_TIME;
+  system_clock::time_point end_time = BASE_TIME + seconds{3600};
+  candle_query query{
+      .symbol_id = 2,
+      .start_time = start_time,
+      .end_time = end_time,
+      .order = sort_order::ASC,
+      .limit = 50,
+      .offset = 10};
+  reader_internal::built_query built =
+      reader_internal::build_candles_sql(query);
+  EXPECT_THAT(built.sql, HasSubstr("WHERE symbol = $1"));
+  EXPECT_THAT(built.sql, HasSubstr("AND opened_at >= $2"));
+  EXPECT_THAT(built.sql, HasSubstr("AND opened_at <= $3"));
+  EXPECT_THAT(
+      built.sql, HasSubstr("ORDER BY opened_at ASC LIMIT $4 OFFSET $5"));
+
+  ASSERT_EQ(built.params.count(), 5);
+  EXPECT_EQ(built.params.types()[0], pg::INT4_OID);
+  EXPECT_EQ(
+      pg::decode_int32(
+          built.params.values()[0], built.params.lengths()[0], pg::INT4_OID),
+      2);
+  EXPECT_EQ(built.params.types()[1], pg::TIMESTAMP_OID);
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          built.params.values()[1],
+          built.params.lengths()[1],
+          pg::TIMESTAMP_OID),
+      start_time);
+  EXPECT_EQ(built.params.types()[2], pg::TIMESTAMP_OID);
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          built.params.values()[2],
+          built.params.lengths()[2],
+          pg::TIMESTAMP_OID),
+      end_time);
+  EXPECT_EQ(built.params.types()[3], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[3], built.params.lengths()[3], pg::INT8_OID),
+      51);
+  EXPECT_EQ(built.params.types()[4], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[4], built.params.lengths()[4], pg::INT8_OID),
+      10);
+}
+
+TEST(ReaderSqlBuilderTest, BuildsBucketedCandlesSqlAndParams) {
+  candle_query query{
+      .symbol_id = 2,
+      .order = sort_order::DESC,
+      .limit = 20,
+      .offset = 0,
+      .bucket_seconds = 300};
+  reader_internal::built_query built =
+      reader_internal::build_candles_sql(query);
+  EXPECT_THAT(built.sql, HasSubstr("date_bin("));
+  EXPECT_THAT(built.sql, HasSubstr("ARRAY_AGG(open ORDER BY opened_at ASC)"));
+  EXPECT_THAT(built.sql, HasSubstr("ARRAY_AGG(close ORDER BY opened_at DESC)"));
+  EXPECT_THAT(built.sql, HasSubstr("COALESCE(SUM(volume), 0)::BIGINT"));
+  EXPECT_THAT(built.sql, HasSubstr("WHERE symbol = $2"));
+  EXPECT_THAT(
+      built.sql,
+      HasSubstr(
+          "GROUP BY symbol, bucket_at ORDER BY bucket_at DESC LIMIT $3 "
+          "OFFSET $4"));
+
+  ASSERT_EQ(built.params.count(), 4);
+  EXPECT_EQ(built.params.types()[0], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[0], built.params.lengths()[0], pg::INT8_OID),
+      300);
+  EXPECT_EQ(built.params.types()[1], pg::INT4_OID);
+  EXPECT_EQ(
+      pg::decode_int32(
+          built.params.values()[1], built.params.lengths()[1], pg::INT4_OID),
+      2);
+  EXPECT_EQ(built.params.types()[2], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[2], built.params.lengths()[2], pg::INT8_OID),
+      21);
+  EXPECT_EQ(built.params.types()[3], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[3], built.params.lengths()[3], pg::INT8_OID),
+      0);
 }
 
 } // namespace

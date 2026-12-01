@@ -3,13 +3,19 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace howling::reader_internal {
 namespace {
+
+constexpr int64_t MICROSECONDS_PER_SECOND = 1'000'000;
+constexpr int64_t MAX_BUCKET_SECONDS =
+    std::numeric_limits<int64_t>::max() / MICROSECONDS_PER_SECOND;
 
 std::string_view order_direction(sort_order order) {
   return order == sort_order::ASC ? "ASC" : "DESC";
@@ -55,6 +61,78 @@ void append_time_range_and_pagination(
       order_direction(order),
       limit_param,
       offset_param);
+}
+
+built_query build_candles_sql(const candle_query& query) {
+  validate_pagination(query.limit, query.offset);
+  if (query.bucket_seconds) {
+    if (*query.bucket_seconds <= 0) {
+      throw std::invalid_argument("bucket_seconds must be greater than zero.");
+    }
+    if (*query.bucket_seconds > MAX_BUCKET_SECONDS) {
+      throw std::invalid_argument(
+          "bucket_seconds exceeds maximum representable duration.");
+    }
+  }
+
+  query_builder builder;
+  std::string sql;
+  if (query.bucket_seconds) {
+    std::string bucket_param = builder.bind(*query.bucket_seconds);
+    std::string symbol_param = builder.bind(query.symbol_id);
+    sql = std::format(
+        R"sql(
+          SELECT
+            symbol,
+            date_bin(
+              make_interval(secs => {0}::DOUBLE PRECISION),
+              opened_at,
+              TIMESTAMP '1970-01-01 00:00:00'
+            ) AS bucket_at,
+            (ARRAY_AGG(open ORDER BY opened_at ASC))[1]::DOUBLE PRECISION
+              AS open,
+            (ARRAY_AGG(close ORDER BY opened_at DESC))[1]::DOUBLE PRECISION
+              AS close,
+            MAX(high)::DOUBLE PRECISION AS high,
+            MIN(low)::DOUBLE PRECISION AS low,
+            COALESCE(SUM(volume), 0)::BIGINT AS volume
+          FROM candles
+          WHERE symbol = {1})sql",
+        bucket_param,
+        symbol_param);
+    append_time_range_and_pagination(
+        sql,
+        builder,
+        "opened_at",
+        query.start_time,
+        query.end_time,
+        "GROUP BY symbol, bucket_at",
+        "bucket_at",
+        query.order,
+        query.limit,
+        query.offset);
+  } else {
+    std::string symbol_param = builder.bind(query.symbol_id);
+    sql = std::format(
+        R"sql(
+          SELECT
+            symbol, opened_at, open, close, high, low, volume, duration_us
+          FROM candles
+          WHERE symbol = {})sql",
+        symbol_param);
+    append_time_range_and_pagination(
+        sql,
+        builder,
+        "opened_at",
+        query.start_time,
+        query.end_time,
+        "",
+        "opened_at",
+        query.order,
+        query.limit,
+        query.offset);
+  }
+  return builder.finish(std::move(sql));
 }
 
 } // namespace howling::reader_internal
