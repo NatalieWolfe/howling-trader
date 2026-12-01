@@ -27,6 +27,31 @@ cc_test(
 )
 
 cc_library(
+    name = "http_server",
+    srcs = ["http_server.cc"],
+    hdrs = ["http_server.h"],
+    deps = [
+        ":dispatcher",
+        "@abseil-cpp//absl/log",
+        "@boost.asio",
+        "@boost.beast",
+    ],
+)
+
+cc_test(
+    name = "http_server_test",
+    size = "small",
+    srcs = ["http_server_test.cc"],
+    deps = [
+        ":dispatcher",
+        ":http_server",
+        "@boost.asio",
+        "@boost.beast",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "mock_resource_handler",
     testonly = True,
     hdrs = ["mock_resource_handler.h"],
