@@ -1,6 +1,7 @@
 #include "services/mcp/http_server.h"
 
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <memory>
@@ -44,6 +45,25 @@ namespace http = ::boost::beast::http;
 using http_response = http::response<http::string_body>;
 using http_request = http::request<http::string_body>;
 
+std::string to_lower_ascii(std::string_view input) {
+  std::string output;
+  output.reserve(input.size());
+  for (unsigned char character : input) {
+    output.push_back(static_cast<char>(std::tolower(character)));
+  }
+  return output;
+}
+
+bool is_valid_port_string(std::string_view port_text) {
+  if (port_text.empty() || port_text.size() > 5) return false;
+  int port_value = 0;
+  for (char character : port_text) {
+    if (character < '0' || character > '9') return false;
+    port_value = (port_value * 10) + (character - '0');
+  }
+  return port_value >= 1 && port_value <= 65535;
+}
+
 std::string_view extract_request_path(std::string_view target) {
   const std::size_t query_position = target.find('?');
   return query_position == std::string_view::npos
@@ -65,6 +85,51 @@ http_response make_json_response(
 }
 
 } // namespace
+
+bool is_allowed_loopback_origin(std::string_view origin) {
+  if (origin.empty()) return false;
+
+  const std::size_t scheme_end = origin.find("://");
+  if (scheme_end == std::string_view::npos) return false;
+
+  const std::string scheme = to_lower_ascii(origin.substr(0, scheme_end));
+  if (scheme != "http" && scheme != "https") return false;
+
+  const std::string_view authority = origin.substr(scheme_end + 3);
+  if (authority.empty()) return false;
+
+  // Reject any path, query, fragment, or userinfo components.
+  if (authority.find_first_of("/?#@\\") != std::string_view::npos) {
+    return false;
+  }
+
+  std::string_view host;
+  std::string_view port;
+  if (authority.front() == '[') {
+    const std::size_t close_bracket = authority.find(']');
+    if (close_bracket == std::string_view::npos) return false;
+    host = authority.substr(0, close_bracket + 1);
+    const std::string_view remainder = authority.substr(close_bracket + 1);
+    if (!remainder.empty()) {
+      if (remainder.front() != ':') return false;
+      port = remainder.substr(1);
+      if (!is_valid_port_string(port)) return false;
+    }
+  } else {
+    const std::size_t colon = authority.find(':');
+    if (colon == std::string_view::npos) {
+      host = authority;
+    } else {
+      host = authority.substr(0, colon);
+      port = authority.substr(colon + 1);
+      if (!is_valid_port_string(port)) return false;
+    }
+  }
+
+  const std::string lower_host = to_lower_ascii(host);
+  return lower_host == "localhost" || lower_host == "127.0.0.1" ||
+      lower_host == "[::1]";
+}
 
 struct mcp_http_server::implementation :
     public std::enable_shared_from_this<mcp_http_server::implementation> {
@@ -208,6 +273,22 @@ private:
     }
 
     if (path == "/mcp") {
+      auto [origin_begin, origin_end] =
+          request.equal_range(http::field::origin);
+      if (origin_begin != origin_end) {
+        auto next_origin = origin_begin;
+        ++next_origin;
+        if (next_origin != origin_end ||
+            !is_allowed_loopback_origin(origin_begin->value())) {
+          _write_response(make_json_response(
+              http::status::forbidden,
+              version,
+              keep_alive,
+              R"({"error":"Forbidden origin"})"));
+          return;
+        }
+      }
+
       _write_response(make_json_response(
           http::status::not_implemented,
           version,

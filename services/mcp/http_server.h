@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "boost/asio/io_context.hpp"
 #include "services/mcp/dispatcher.h"
@@ -27,6 +28,15 @@ struct http_server_options {
   std::size_t max_body_bytes = DEFAULT_MAX_BODY_BYTES;
   std::chrono::seconds request_timeout = DEFAULT_REQUEST_TIMEOUT;
 };
+
+/**
+ * @brief Returns true if an HTTP Origin header value is a loopback origin.
+ *
+ * Accepts `http` and `https` schemes with host `localhost`, `127.0.0.1`, or
+ * `[::1]`, with an optional valid port. Rejects paths, credentials, and
+ * non-loopback hosts.
+ */
+[[nodiscard]] bool is_allowed_loopback_origin(std::string_view origin);
 
 /**
  * @brief Stateless MCP Streamable HTTP server built on Boost.Beast and Asio.

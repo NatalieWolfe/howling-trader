@@ -82,6 +82,30 @@ struct running_server {
   std::jthread io_thread;
 };
 
+TEST(OriginValidationTest, AllowsOnlyLoopbackOrigins) {
+  EXPECT_TRUE(is_allowed_loopback_origin("http://localhost"));
+  EXPECT_TRUE(is_allowed_loopback_origin("http://localhost:3000"));
+  EXPECT_TRUE(is_allowed_loopback_origin("https://localhost:8443"));
+  EXPECT_TRUE(is_allowed_loopback_origin("HTTP://LOCALHOST:8080"));
+  EXPECT_TRUE(is_allowed_loopback_origin("http://127.0.0.1"));
+  EXPECT_TRUE(is_allowed_loopback_origin("http://127.0.0.1:9090"));
+  EXPECT_TRUE(is_allowed_loopback_origin("https://127.0.0.1:443"));
+  EXPECT_TRUE(is_allowed_loopback_origin("http://[::1]"));
+  EXPECT_TRUE(is_allowed_loopback_origin("http://[::1]:8080"));
+  EXPECT_TRUE(is_allowed_loopback_origin("https://[::1]:8443"));
+
+  EXPECT_FALSE(is_allowed_loopback_origin(""));
+  EXPECT_FALSE(is_allowed_loopback_origin("null"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://evil.com"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://localhost.evil.com"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://127.0.0.1.evil.com"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://localhost@evil.com"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://localhost/path"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://localhost:99999"));
+  EXPECT_FALSE(is_allowed_loopback_origin("ftp://localhost"));
+  EXPECT_FALSE(is_allowed_loopback_origin("http://[::1]evil.com"));
+}
+
 class McpHttpServerTest : public ::testing::Test {
 protected:
   mcp_dispatcher dispatcher{
@@ -148,6 +172,63 @@ TEST_F(McpHttpServerTest, StatusAndUnknownPathEndpoints) {
   const http::response<http::string_body> mcp_response =
       client.send(mcp_request);
   EXPECT_EQ(mcp_response.result(), http::status::not_implemented);
+}
+
+TEST_F(McpHttpServerTest, OriginHeaderEnforcesLoopbackOnlyAndRejectsMultiple) {
+  running_server server(dispatcher);
+  test_client client(server.port());
+
+  const std::string ping_body = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
+
+  // Omitted Origin header is allowed (reaches 501 stub until dispatch lands).
+  {
+    http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+    request.body() = ping_body;
+    EXPECT_EQ(client.send(request).result(), http::status::not_implemented);
+  }
+
+  // Loopback origins are allowed.
+  const std::vector<std::string> allowed_origins = {
+      "http://localhost",
+      "http://localhost:3000",
+      "https://localhost:8443",
+      "http://127.0.0.1:8080",
+      "http://[::1]:9000",
+  };
+  for (const std::string& origin : allowed_origins) {
+    http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+    request.set(http::field::origin, origin);
+    request.body() = ping_body;
+    EXPECT_EQ(client.send(request).result(), http::status::not_implemented)
+        << origin;
+  }
+
+  // Non-loopback origins are rejected with 403 Forbidden.
+  const std::vector<std::string> rejected_origins = {
+      "https://evil.example.com",
+      "http://localhost.evil.com",
+      "http://127.0.0.1.evil.com",
+      "null",
+  };
+  for (const std::string& origin : rejected_origins) {
+    http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+    request.set(http::field::origin, origin);
+    request.body() = ping_body;
+    EXPECT_EQ(client.send(request).result(), http::status::forbidden) << origin;
+  }
+
+  // Multiple Origin headers must always be rejected.
+  {
+    http::request<http::string_body> duplicate_origin_request{
+        http::verb::post, "/mcp", 11};
+    duplicate_origin_request.insert(http::field::origin, "http://localhost");
+    duplicate_origin_request.insert(
+        http::field::origin, "https://evil.example.com");
+    duplicate_origin_request.body() = ping_body;
+    EXPECT_EQ(
+        client.send(duplicate_origin_request).result(),
+        http::status::forbidden);
+  }
 }
 
 TEST_F(McpHttpServerTest, KeepAliveSupportsSequentialRequestsAndLargeBodies) {
