@@ -83,7 +83,25 @@ dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
             Json::nullValue, JSONRPC_PARSE_ERROR, error.what())};
   }
 
-  return dispatch_request(parsed);
+  if (!parsed.isArray()) return dispatch_request(parsed);
+
+  if (parsed.empty()) {
+    return dispatch_result{
+        .response = make_error_response(
+            Json::nullValue,
+            JSONRPC_INVALID_REQUEST,
+            "Batch request must not be empty.")};
+  }
+
+  Json::Value responses(Json::arrayValue);
+  for (const Json::Value& item : parsed) {
+    dispatch_result item_result = dispatch_request(item);
+    if (item_result.has_response()) {
+      responses.append(std::move(*item_result.response));
+    }
+  }
+  if (responses.empty()) return dispatch_result{};
+  return dispatch_result{.response = std::move(responses)};
 }
 
 dispatch_result
