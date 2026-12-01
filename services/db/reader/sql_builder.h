@@ -159,4 +159,9 @@ void validate_pagination(int32_t limit, int32_t offset);
  */
 [[nodiscard]] std::string_view table_estimates_sql();
 
+/**
+ * @brief Returns SQL for reading enum_actions metadata.
+ */
+[[nodiscard]] std::string_view actions_metadata_sql();
+
 } // namespace howling::reader_internal
