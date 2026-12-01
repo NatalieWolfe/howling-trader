@@ -83,4 +83,12 @@ void append_time_range_and_pagination(
  */
 [[nodiscard]] built_query build_market_data_sql(const market_query& query);
 
+/**
+ * @brief Builds parameterized SQL and bound parameters for reading trades
+ * using index-friendly integer predicates on the trades table.
+ *
+ * @throws std::invalid_argument if pagination is invalid.
+ */
+[[nodiscard]] built_query build_trades_sql(const trade_query& query);
+
 } // namespace howling::reader_internal
