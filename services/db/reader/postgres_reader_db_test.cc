@@ -1,5 +1,6 @@
 #include "services/db/reader/postgres_reader_db.h"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -7,12 +8,15 @@
 
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
+#include "data/candle.pb.h"
+#include "data/stock.pb.h"
 #include "libpq/libpq-fe.h"
 #include "services/db/environment.h"
 #include "services/db/pg/connection.h"
 #include "services/db/pg/query.h"
 #include "services/db/postgres_database.h"
 #include "services/mock_security.h"
+#include "time/conversion.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -26,8 +30,13 @@ struct postgres_reader_db_test_peer {
 
 namespace {
 
+using ::std::chrono::seconds;
+using ::std::chrono::system_clock;
 using ::testing::HasSubstr;
 using ::testing::ThrowsMessage;
+
+// 1700000100 is evenly divisible by 300 (5-minute UTC boundary).
+constexpr system_clock::time_point BASE_TIME{seconds{1'700'000'100}};
 
 postgres_options test_postgres_options() {
   return postgres_options{
@@ -37,6 +46,25 @@ postgres_options test_postgres_options() {
       .password = absl::GetFlag(FLAGS_pg_password),
       .dbname = absl::GetFlag(FLAGS_pg_database),
       .sslmode = postgres_ssl_mode::DISABLE};
+}
+
+Candle make_candle(
+    system_clock::time_point opened_at,
+    double open,
+    double close,
+    double high,
+    double low,
+    int64_t volume,
+    int64_t duration_seconds = 60) {
+  Candle candle;
+  *candle.mutable_opened_at() = to_proto(opened_at);
+  *candle.mutable_duration() = to_proto(seconds{duration_seconds});
+  candle.set_open(open);
+  candle.set_close(close);
+  candle.set_high(high);
+  candle.set_low(low);
+  candle.set_volume(volume);
+  return candle;
 }
 
 class PostgresReaderDbTest : public ::testing::Test {
@@ -106,8 +134,112 @@ TEST_F(
   EXPECT_EQ(probe, 1);
 }
 
+TEST_F(PostgresReaderDbTest, ReadsRawAndBucketedCandlesWithPagination) {
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{60}, 10.0, 11.0, 12.0, 9.5, 100))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{180}, 11.0, 13.0, 14.0, 10.5, 250))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{360}, 13.0, 12.5, 15.0, 12.0, 300))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{480}, 12.5, 16.0, 16.5, 12.2, 400))
+      .get();
+  _writer
+      ->save(
+          stock::AAPL,
+          make_candle(BASE_TIME + seconds{60}, 200.0, 201.0, 202.0, 199.0, 50))
+      .get();
+
+  // Raw candles: ASC pagination with has_more.
+  candle_page first_page = _reader->read_candles(
+      candle_query{
+          .symbol = stock::NVDA,
+          .order = sort_order::ASCENDING,
+          .limit = 2,
+          .offset = 0});
+  ASSERT_EQ(first_page.rows.size(), 2u);
+  EXPECT_TRUE(first_page.has_more);
+  EXPECT_EQ(first_page.rows[0].opened_at, BASE_TIME + seconds{60});
+  EXPECT_DOUBLE_EQ(first_page.rows[0].open, 10.0);
+  EXPECT_EQ(first_page.rows[0].duration, std::chrono::seconds{60});
+  EXPECT_EQ(first_page.rows[1].opened_at, BASE_TIME + seconds{180});
+
+  candle_page second_page = _reader->read_candles(
+      candle_query{
+          .symbol = stock::NVDA,
+          .order = sort_order::ASCENDING,
+          .limit = 2,
+          .offset = 2});
+  ASSERT_EQ(second_page.rows.size(), 2u);
+  EXPECT_FALSE(second_page.has_more);
+  EXPECT_EQ(second_page.rows[0].opened_at, BASE_TIME + seconds{360});
+  EXPECT_EQ(second_page.rows[1].opened_at, BASE_TIME + seconds{480});
+
+  // Raw candles: inclusive time range in DESC order.
+  candle_page filtered_page = _reader->read_candles(
+      candle_query{
+          .symbol = stock::NVDA,
+          .start_time = BASE_TIME + seconds{180},
+          .end_time = BASE_TIME + seconds{360},
+          .order = sort_order::DESCENDING,
+          .limit = 10,
+          .offset = 0});
+  ASSERT_EQ(filtered_page.rows.size(), 2u);
+  EXPECT_FALSE(filtered_page.has_more);
+  EXPECT_EQ(filtered_page.rows[0].opened_at, BASE_TIME + seconds{360});
+  EXPECT_EQ(filtered_page.rows[1].opened_at, BASE_TIME + seconds{180});
+
+  // Bucketed candles (5-minute buckets via date_bin) with has_more pagination.
+  candle_page bucket_page_one = _reader->read_candles(
+      candle_query{
+          .symbol = stock::NVDA,
+          .order = sort_order::ASCENDING,
+          .limit = 1,
+          .offset = 0,
+          .bucket_duration = seconds{300}});
+  ASSERT_EQ(bucket_page_one.rows.size(), 1u);
+  EXPECT_TRUE(bucket_page_one.has_more);
+  const candle_row& first_bucket = bucket_page_one.rows[0];
+  EXPECT_EQ(first_bucket.symbol, stock::NVDA);
+  EXPECT_EQ(first_bucket.opened_at, BASE_TIME);
+  EXPECT_DOUBLE_EQ(first_bucket.open, 10.0);
+  EXPECT_DOUBLE_EQ(first_bucket.close, 13.0);
+  EXPECT_DOUBLE_EQ(first_bucket.high, 14.0);
+  EXPECT_DOUBLE_EQ(first_bucket.low, 9.5);
+  EXPECT_EQ(first_bucket.volume, 350);
+  EXPECT_EQ(first_bucket.duration, seconds{300});
+
+  candle_page bucket_page_two = _reader->read_candles(
+      candle_query{
+          .symbol = stock::NVDA,
+          .order = sort_order::ASCENDING,
+          .limit = 1,
+          .offset = 1,
+          .bucket_duration = seconds{300}});
+  ASSERT_EQ(bucket_page_two.rows.size(), 1u);
+  EXPECT_FALSE(bucket_page_two.has_more);
+  const candle_row& second_bucket = bucket_page_two.rows[0];
+  EXPECT_EQ(second_bucket.opened_at, BASE_TIME + seconds{300});
+  EXPECT_DOUBLE_EQ(second_bucket.open, 13.0);
+  EXPECT_DOUBLE_EQ(second_bucket.close, 16.0);
+  EXPECT_DOUBLE_EQ(second_bucket.high, 16.5);
+  EXPECT_DOUBLE_EQ(second_bucket.low, 12.0);
+  EXPECT_EQ(second_bucket.volume, 700);
+  EXPECT_EQ(second_bucket.duration, seconds{300});
+}
+
 TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW((void)_reader->read_candles(candle_query{}), std::logic_error);
   EXPECT_THROW(
       (void)_reader->read_market_data(market_query{}), std::logic_error);
   EXPECT_THROW((void)_reader->read_trades(trade_query{}), std::logic_error);
