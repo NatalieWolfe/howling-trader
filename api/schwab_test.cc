@@ -210,8 +210,7 @@ make_test_session(uint16_t port, std::string bearer_token) {
 }
 
 TEST(SchwabStreamTest, SilentPeerTriggersTimeoutAndAutoReconnects) {
-  net::testing::self_signed_cert cert =
-      net::testing::generate_self_signed_cert();
+  auto cert = net::testing::make_self_signed_cert();
 
   std::mutex recorded_mutex;
   std::vector<std::string> login_tokens;
@@ -309,8 +308,7 @@ TEST(SchwabStreamTest, SilentPeerTriggersTimeoutAndAutoReconnects) {
 }
 
 TEST(SchwabStreamTest, AbruptDropReconnectsWithBackoffAndResubscribes) {
-  net::testing::self_signed_cert cert =
-      net::testing::generate_self_signed_cert();
+  auto cert = net::testing::make_self_signed_cert();
 
   std::mutex recorded_mutex;
   std::vector<std::string> second_conn_subscriptions;
@@ -413,8 +411,7 @@ TEST(SchwabStreamTest, AbruptDropReconnectsWithBackoffAndResubscribes) {
 }
 
 TEST(SchwabStreamTest, HeartbeatsKeepConnectionAlivePastReadTimeout) {
-  net::testing::self_signed_cert cert =
-      net::testing::generate_self_signed_cert();
+  auto cert = net::testing::make_self_signed_cert();
 
   std::atomic_int connection_count = 0;
   std::mutex data_mutex;
@@ -481,8 +478,7 @@ TEST(SchwabStreamTest, HeartbeatsKeepConnectionAlivePastReadTimeout) {
 }
 
 TEST(SchwabStreamTest, StopUnblocksSilentPeerReadWithoutHanging) {
-  net::testing::self_signed_cert cert =
-      net::testing::generate_self_signed_cert();
+  auto cert = net::testing::make_self_signed_cert();
 
   std::mutex ready_mutex;
   std::condition_variable ready_cv;
@@ -592,8 +588,7 @@ TEST(SchwabStreamTest, StartAfterStopThrowsRuntimeError) {
 }
 
 TEST(SchwabStreamTest, StopIsIdempotentAndSafeFromChartCallback) {
-  net::testing::self_signed_cert cert =
-      net::testing::generate_self_signed_cert();
+  auto cert = net::testing::make_self_signed_cert();
   mock_schwab_server server{
       cert, [&](int, mock_schwab_server& srv, server_ws& ws) {
         Json::Value login = read_json_frame(ws);
