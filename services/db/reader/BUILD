@@ -90,6 +90,7 @@ cc_library(
     name = "register",
     srcs = ["register.cc"],
     hdrs = ["register.h"],
+    visibility = ["//services/reader_mcp:__subpackages__"],
     deps = [
         ":postgres_reader_db",
         ":reader_db",
