@@ -56,3 +56,28 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "query",
+    srcs = ["query.cc"],
+    hdrs = ["query.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":connection",
+        ":param_binder",
+        ":types",
+        "@postgres//:libpq",
+    ],
+)
+
+cc_test(
+    name = "query_test",
+    srcs = ["query_test.cc"],
+    deps = [
+        ":connection",
+        ":param_binder",
+        ":query",
+        "@googletest//:gtest_main",
+        "@postgres//:libpq",
+    ],
+)
