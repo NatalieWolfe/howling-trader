@@ -211,7 +211,15 @@ symbols_metadata postgres_reader_db::read_symbols_metadata() {
 }
 
 std::vector<action_info> postgres_reader_db::read_actions_metadata() {
-  throw std::logic_error("Not implemented.");
+  pg::query pg_query{
+      *_implementation->conn, reader_internal::actions_metadata_sql()};
+  std::vector<action_info> actions;
+  while (pg_query.step()) {
+    action_info info;
+    pg_query.read_all(info.id, info.name);
+    actions.push_back(std::move(info));
+  }
+  return actions;
 }
 
 schema_metadata postgres_reader_db::read_schema_metadata() {

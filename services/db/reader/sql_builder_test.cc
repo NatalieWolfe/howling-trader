@@ -5,6 +5,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "services/db/pg/types.h"
 #include "services/db/reader/reader_db.h"
@@ -448,6 +449,12 @@ TEST(ReaderSqlBuilderTest, SymbolsMetadataQueriesUseLateralAndReltuples) {
   EXPECT_THAT(reader_internal::symbols_coverage_sql(), HasSubstr("LATERAL"));
   EXPECT_THAT(reader_internal::table_estimates_sql(), HasSubstr("pg_class"));
   EXPECT_THAT(reader_internal::table_estimates_sql(), HasSubstr("reltuples"));
+}
+
+TEST(ReaderSqlBuilderTest, ActionsMetadataQuerySelectsEnumActionsOrdered) {
+  std::string_view actions_sql = reader_internal::actions_metadata_sql();
+  EXPECT_THAT(actions_sql, HasSubstr("FROM enum_actions"));
+  EXPECT_THAT(actions_sql, HasSubstr("ORDER BY id ASC"));
 }
 
 } // namespace
