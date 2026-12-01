@@ -65,6 +65,7 @@ sh_test(
 cc_library(
     name = "reader_db",
     hdrs = ["reader_db.h"],
+    visibility = ["//services/reader_mcp:__subpackages__"],
     deps = [
         "//containers:resource_pool",
         "//data:stock_cc_proto",

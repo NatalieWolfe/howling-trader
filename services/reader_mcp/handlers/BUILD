@@ -1,0 +1,32 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//services/reader_mcp:__subpackages__"])
+
+cc_library(
+    name = "validation",
+    srcs = ["validation.cc"],
+    hdrs = ["validation.h"],
+    deps = [
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:format",
+        "//strings:parse",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "validation_test",
+    srcs = ["validation_test.cc"],
+    deps = [
+        ":validation",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
