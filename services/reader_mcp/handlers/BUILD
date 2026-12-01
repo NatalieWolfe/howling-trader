@@ -146,6 +146,31 @@ cc_test(
 )
 
 cc_library(
+    name = "schema_resource_handler",
+    srcs = ["schema_resource_handler.cc"],
+    hdrs = ["schema_resource_handler.h"],
+    deps = [
+        "//services/db/reader:reader_db",
+        "//services/mcp:resource_handler",
+        "//strings:json",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "schema_resource_handler_test",
+    srcs = ["schema_resource_handler_test.cc"],
+    deps = [
+        ":schema_resource_handler",
+        "//services/db/reader:mock_reader_db",
+        "//services/db/reader:reader_db",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
     name = "symbols_resource_handler",
     srcs = ["symbols_resource_handler.cc"],
     hdrs = ["symbols_resource_handler.h"],
