@@ -68,6 +68,42 @@ TEST_F(McpDispatcherTest, ClientResponsesReturnNoResponse) {
       (*ambiguous.response)["error"]["code"].asInt(), JSONRPC_INVALID_REQUEST);
 }
 
+TEST_F(McpDispatcherTest, BatchRequestsSupportMixedNotificationsAndErrors) {
+  const dispatch_result empty_batch = dispatcher.dispatch("[]");
+  ASSERT_TRUE(empty_batch.has_response());
+  EXPECT_TRUE(empty_batch.response->isObject());
+  EXPECT_EQ(
+      (*empty_batch.response)["error"]["code"].asInt(),
+      JSONRPC_INVALID_REQUEST);
+
+  const dispatch_result all_notifications = dispatcher.dispatch(
+      R"([{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":9,"result":{}}])");
+  EXPECT_FALSE(all_notifications.has_response());
+
+  const dispatch_result mixed_batch = dispatcher.dispatch(
+      R"([{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":2,"method":"unknown/method"}])");
+  ASSERT_TRUE(mixed_batch.has_response());
+  ASSERT_TRUE(mixed_batch.response->isArray());
+  ASSERT_EQ(mixed_batch.response->size(), 2u);
+  EXPECT_EQ((*mixed_batch.response)[0]["id"].asInt(), 1);
+  EXPECT_TRUE((*mixed_batch.response)[0]["result"].isObject());
+  EXPECT_EQ((*mixed_batch.response)[1]["id"].asInt(), 2);
+  EXPECT_EQ(
+      (*mixed_batch.response)[1]["error"]["code"].asInt(),
+      JSONRPC_METHOD_NOT_FOUND);
+
+  const dispatch_result invalid_elements = dispatcher.dispatch("[1, 2, 3]");
+  ASSERT_TRUE(invalid_elements.has_response());
+  ASSERT_TRUE(invalid_elements.response->isArray());
+  ASSERT_EQ(invalid_elements.response->size(), 3u);
+  for (Json::ArrayIndex index = 0; index < 3; ++index) {
+    EXPECT_EQ(
+        (*invalid_elements.response)[index]["error"]["code"].asInt(),
+        JSONRPC_INVALID_REQUEST);
+    EXPECT_TRUE((*invalid_elements.response)[index]["id"].isNull());
+  }
+}
+
 TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
   const dispatch_result tools_list =
       dispatcher.dispatch(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");

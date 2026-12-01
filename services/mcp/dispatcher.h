@@ -25,10 +25,11 @@ struct server_info {
 };
 
 /**
- * @brief Outcome of dispatching a JSON-RPC 2.0 message.
+ * @brief Outcome of dispatching a JSON-RPC 2.0 message or batch.
  *
  * When `response` is `std::nullopt`, no JSON-RPC response body should be sent
- * (for example, notifications or client responses).
+ * (for example, notifications, client responses, or batches containing only
+ * notifications and client responses).
  */
 struct dispatch_result {
   std::optional<Json::Value> response;
@@ -61,7 +62,7 @@ public:
   mcp_dispatcher& operator=(mcp_dispatcher&&) = default;
 
   /**
-   * @brief Parses and dispatches a raw JSON-RPC 2.0 payload.
+   * @brief Parses and dispatches a raw JSON-RPC 2.0 payload or batch array.
    */
   [[nodiscard]] dispatch_result dispatch(std::string_view raw_json) const;
 
