@@ -161,4 +161,46 @@ built_query build_market_data_sql(const market_query& query) {
   return builder.finish(std::move(sql));
 }
 
+built_query build_trades_sql(const trade_query& query) {
+  validate_pagination(query.limit, query.offset);
+
+  query_builder builder;
+  std::string sql = R"sql(
+    SELECT
+      t.executed_at,
+      t.symbol,
+      COALESCE(s.name, 'UNKNOWN')::TEXT AS symbol_name,
+      t.action,
+      COALESCE(a.name, 'UNKNOWN')::TEXT AS action_name,
+      t.price,
+      t.quantity,
+      t.confidence,
+      t.dry_run
+    FROM trades t
+    LEFT JOIN enum_symbols s ON t.symbol = s.id
+    LEFT JOIN enum_actions a ON t.action = a.id
+    WHERE TRUE)sql";
+  if (query.symbol_id) {
+    sql += std::format(" AND t.symbol = {}", builder.bind(*query.symbol_id));
+  }
+  if (query.action_id) {
+    sql += std::format(" AND t.action = {}", builder.bind(*query.action_id));
+  }
+  if (query.dry_run) {
+    sql += std::format(" AND t.dry_run = {}", builder.bind(*query.dry_run));
+  }
+  append_time_range_and_pagination(
+      sql,
+      builder,
+      "t.executed_at",
+      query.start_time,
+      query.end_time,
+      "",
+      "t.executed_at",
+      query.order,
+      query.limit,
+      query.offset);
+  return builder.finish(std::move(sql));
+}
+
 } // namespace howling::reader_internal
