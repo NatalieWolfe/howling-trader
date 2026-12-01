@@ -328,4 +328,58 @@ built_query build_trading_summary_sql(const summary_query& query) {
   return builder.finish(std::move(sql));
 }
 
+std::string_view symbols_coverage_sql() {
+  return R"sql(
+    SELECT
+      s.id,
+      s.name::TEXT,
+      c_min.opened_at,
+      c_max.opened_at,
+      m_min.emitted_at,
+      m_max.emitted_at,
+      t_min.executed_at,
+      t_max.executed_at,
+      COALESCE(tc.cnt, 0)::BIGINT
+    FROM enum_symbols s
+    LEFT JOIN LATERAL (
+      SELECT opened_at FROM candles
+      WHERE symbol = s.id ORDER BY opened_at ASC LIMIT 1
+    ) c_min ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT opened_at FROM candles
+      WHERE symbol = s.id ORDER BY opened_at DESC LIMIT 1
+    ) c_max ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT emitted_at FROM market
+      WHERE symbol = s.id ORDER BY emitted_at ASC LIMIT 1
+    ) m_min ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT emitted_at FROM market
+      WHERE symbol = s.id ORDER BY emitted_at DESC LIMIT 1
+    ) m_max ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT executed_at FROM trades
+      WHERE symbol = s.id ORDER BY executed_at ASC LIMIT 1
+    ) t_min ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT executed_at FROM trades
+      WHERE symbol = s.id ORDER BY executed_at DESC LIMIT 1
+    ) t_max ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::BIGINT AS cnt FROM trades WHERE symbol = s.id
+    ) tc ON TRUE
+    ORDER BY s.id ASC)sql";
+}
+
+std::string_view table_estimates_sql() {
+  return R"sql(
+    SELECT
+      relname::TEXT,
+      GREATEST(reltuples, 0)::BIGINT
+    FROM pg_class
+    WHERE relname IN ('candles', 'market', 'trades')
+      AND relnamespace = 'public'::regnamespace
+    ORDER BY relname ASC)sql";
+}
+
 } // namespace howling::reader_internal

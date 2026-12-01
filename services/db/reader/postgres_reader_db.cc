@@ -180,7 +180,34 @@ postgres_reader_db::read_trading_summary(const summary_query& query) {
 }
 
 symbols_metadata postgres_reader_db::read_symbols_metadata() {
-  throw std::logic_error("Not implemented.");
+  symbols_metadata metadata;
+
+  pg::query coverage_query{
+      *_implementation->conn, reader_internal::symbols_coverage_sql()};
+  while (coverage_query.step()) {
+    symbol_metadata row;
+    coverage_query.read_all(
+        row.symbol_id,
+        row.symbol_name,
+        row.min_candle_at,
+        row.max_candle_at,
+        row.min_market_at,
+        row.max_market_at,
+        row.min_trade_at,
+        row.max_trade_at,
+        row.trade_count);
+    metadata.symbols.push_back(std::move(row));
+  }
+
+  pg::query estimates_query{
+      *_implementation->conn, reader_internal::table_estimates_sql()};
+  while (estimates_query.step()) {
+    table_row_estimate row;
+    estimates_query.read_all(row.table_name, row.approx_rows);
+    metadata.table_estimates.push_back(std::move(row));
+  }
+
+  return metadata;
 }
 
 std::vector<action_info> postgres_reader_db::read_actions_metadata() {
