@@ -54,6 +54,18 @@ std::string to_lower_ascii(std::string_view input) {
   return output;
 }
 
+std::string_view trim_ascii(std::string_view input) {
+  while (!input.empty() &&
+         std::isspace(static_cast<unsigned char>(input.front()))) {
+    input.remove_prefix(1);
+  }
+  while (!input.empty() &&
+         std::isspace(static_cast<unsigned char>(input.back()))) {
+    input.remove_suffix(1);
+  }
+  return input;
+}
+
 bool is_valid_port_string(std::string_view port_text) {
   if (port_text.empty() || port_text.size() > 5) return false;
   int port_value = 0;
@@ -62,6 +74,112 @@ bool is_valid_port_string(std::string_view port_text) {
     port_value = (port_value * 10) + (character - '0');
   }
   return port_value >= 1 && port_value <= 65535;
+}
+
+// Parses an HTTP quality factor (`qvalue`) in [0.0, 1.0]. Returns 0.0 for
+// malformed quality values so invalid `q` parameters never grant acceptance.
+double parse_quality_value(std::string_view value) {
+  value = trim_ascii(value);
+  if (value.empty()) return 0.0;
+
+  if (value == "1") return 1.0;
+  if (value.starts_with("1.")) {
+    for (char character : value.substr(2)) {
+      if (character != '0') return 0.0;
+    }
+    return 1.0;
+  }
+
+  if (value == "0") return 0.0;
+  if (value.starts_with("0.")) {
+    const std::string_view fraction = value.substr(2);
+    double result = 0.0;
+    double scale = 0.1;
+    for (char character : fraction) {
+      if (character < '0' || character > '9') return 0.0;
+      result += static_cast<double>(character - '0') * scale;
+      scale *= 0.1;
+    }
+    return result;
+  }
+
+  return 0.0;
+}
+
+double extract_quality_factor(std::string_view parameters) {
+  std::size_t position = 0;
+  while (position <= parameters.size()) {
+    const std::size_t semicolon = parameters.find(';', position);
+    const std::string_view parameter = semicolon == std::string_view::npos
+        ? parameters.substr(position)
+        : parameters.substr(position, semicolon - position);
+
+    const std::size_t equals = parameter.find('=');
+    if (equals != std::string_view::npos) {
+      const std::string key =
+          to_lower_ascii(trim_ascii(parameter.substr(0, equals)));
+      if (key == "q") {
+        return parse_quality_value(parameter.substr(equals + 1));
+      }
+    }
+
+    if (semicolon == std::string_view::npos) break;
+    position = semicolon + 1;
+  }
+  return 1.0;
+}
+
+void update_max_quality(std::optional<double>& target, double candidate) {
+  if (!target.has_value() || candidate > *target) target = candidate;
+}
+
+// Evaluates all `Accept` headers according to RFC 9110 §12.5.1 for
+// `application/json`, honoring media-range specificity and `q=0` rejections.
+bool accepts_json_response(const http_request& request) {
+  auto [accept_begin, accept_end] = request.equal_range(http::field::accept);
+  bool has_non_empty_accept = false;
+  std::optional<double> exact_quality;
+  std::optional<double> type_wildcard_quality;
+  std::optional<double> any_wildcard_quality;
+
+  for (auto itr = accept_begin; itr != accept_end; ++itr) {
+    const std::string_view header_value = trim_ascii(itr->value());
+    if (header_value.empty()) continue;
+    has_non_empty_accept = true;
+
+    std::size_t position = 0;
+    while (position <= header_value.size()) {
+      const std::size_t comma = header_value.find(',', position);
+      const std::string_view part = comma == std::string_view::npos
+          ? header_value.substr(position)
+          : header_value.substr(position, comma - position);
+
+      const std::size_t semicolon = part.find(';');
+      const std::string media_range = to_lower_ascii(trim_ascii(
+          semicolon == std::string_view::npos ? part
+                                              : part.substr(0, semicolon)));
+      const double quality = semicolon == std::string_view::npos
+          ? 1.0
+          : extract_quality_factor(part.substr(semicolon + 1));
+
+      if (media_range == "application/json") {
+        update_max_quality(exact_quality, quality);
+      } else if (media_range == "application/*") {
+        update_max_quality(type_wildcard_quality, quality);
+      } else if (media_range == "*/*") {
+        update_max_quality(any_wildcard_quality, quality);
+      }
+
+      if (comma == std::string_view::npos) break;
+      position = comma + 1;
+    }
+  }
+
+  if (!has_non_empty_accept) return true;
+  if (exact_quality.has_value()) return *exact_quality > 0.0;
+  if (type_wildcard_quality.has_value()) return *type_wildcard_quality > 0.0;
+  if (any_wildcard_quality.has_value()) return *any_wildcard_quality > 0.0;
+  return false;
 }
 
 std::string_view extract_request_path(std::string_view target) {
@@ -273,6 +391,19 @@ private:
     }
 
     if (path == "/mcp") {
+      // GET (SSE stream) and DELETE (session teardown) intentionally return 405
+      // on this stateless MCP server.
+      if (request.method() != http::verb::post) {
+        http_response response = make_json_response(
+            http::status::method_not_allowed,
+            version,
+            keep_alive,
+            R"({"error":"Method not allowed"})");
+        response.set(http::field::allow, "POST");
+        _write_response(std::move(response));
+        return;
+      }
+
       auto [origin_begin, origin_end] =
           request.equal_range(http::field::origin);
       if (origin_begin != origin_end) {
@@ -287,6 +418,15 @@ private:
               R"({"error":"Forbidden origin"})"));
           return;
         }
+      }
+
+      if (!accepts_json_response(request)) {
+        _write_response(make_json_response(
+            http::status::not_acceptable,
+            version,
+            keep_alive,
+            R"({"error":"Not acceptable"})"));
+        return;
       }
 
       _write_response(make_json_response(

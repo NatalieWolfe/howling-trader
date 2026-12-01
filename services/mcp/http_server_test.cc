@@ -231,6 +231,71 @@ TEST_F(McpHttpServerTest, OriginHeaderEnforcesLoopbackOnlyAndRejectsMultiple) {
   }
 }
 
+TEST_F(McpHttpServerTest, GetAndDeleteMcpReturn405WithAllowPost) {
+  running_server server(dispatcher);
+  test_client client(server.port());
+
+  const http::response<http::string_body> get_response = client.send(
+      http::request<http::string_body>{http::verb::get, "/mcp", 11});
+  EXPECT_EQ(get_response.result(), http::status::method_not_allowed);
+  EXPECT_EQ(get_response[http::field::allow], "POST");
+
+  const http::response<http::string_body> delete_response = client.send(
+      http::request<http::string_body>{http::verb::delete_, "/mcp", 11});
+  EXPECT_EQ(delete_response.result(), http::status::method_not_allowed);
+  EXPECT_EQ(delete_response[http::field::allow], "POST");
+}
+
+TEST_F(McpHttpServerTest, AcceptHeaderNegotiation) {
+  running_server server(dispatcher);
+  test_client client(server.port());
+
+  const std::string ping_body = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
+  const std::vector<std::string> valid_accepts = {
+      "application/json",
+      "application/*",
+      "*/*",
+      "application/json, text/event-stream",
+      "text/html;q=0.5, application/json;q=0.9",
+  };
+  for (const std::string& accept : valid_accepts) {
+    http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+    request.set(http::field::accept, accept);
+    request.body() = ping_body;
+    EXPECT_EQ(client.send(request).result(), http::status::not_implemented)
+        << accept;
+  }
+
+  // Multiple Accept headers are evaluated together.
+  {
+    http::request<http::string_body> multi_accept_request{
+        http::verb::post, "/mcp", 11};
+    multi_accept_request.insert(http::field::accept, "text/html");
+    multi_accept_request.insert(http::field::accept, "application/json");
+    multi_accept_request.body() = ping_body;
+    EXPECT_EQ(
+        client.send(multi_accept_request).result(),
+        http::status::not_implemented);
+  }
+
+  const std::vector<std::string> rejected_accepts = {
+      "text/html",
+      "text/event-stream",
+      "application/json;q=0",
+      "application/json;q=0.0",
+      "application/json;q=0.000",
+      "application/json;q=0, */*;q=1",
+      "*/*;q=0",
+  };
+  for (const std::string& accept : rejected_accepts) {
+    http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+    request.set(http::field::accept, accept);
+    request.body() = ping_body;
+    EXPECT_EQ(client.send(request).result(), http::status::not_acceptable)
+        << accept;
+  }
+}
+
 TEST_F(McpHttpServerTest, KeepAliveSupportsSequentialRequestsAndLargeBodies) {
   running_server server(dispatcher);
   test_client client(server.port());
