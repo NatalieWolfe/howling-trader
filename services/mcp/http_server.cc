@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -30,6 +31,7 @@
 #include "boost/beast/http/read.hpp"
 #include "boost/beast/http/status.hpp"
 #include "boost/beast/http/string_body.hpp"
+#include "boost/beast/http/verb.hpp"
 #include "boost/beast/http/write.hpp"
 
 namespace howling::mcp {
@@ -41,6 +43,13 @@ namespace http = ::boost::beast::http;
 
 using http_response = http::response<http::string_body>;
 using http_request = http::request<http::string_body>;
+
+std::string_view extract_request_path(std::string_view target) {
+  const std::size_t query_position = target.find('?');
+  return query_position == std::string_view::npos
+      ? target
+      : target.substr(0, query_position);
+}
 
 http_response make_json_response(
     http::status status,
@@ -176,11 +185,42 @@ private:
   }
 
   void _handle_request(http_request request) {
+    const unsigned int version = request.version();
+    const bool keep_alive = request.keep_alive();
+    const std::string_view path = extract_request_path(request.target());
+
+    if (path == "/status") {
+      if (request.method() != http::verb::get) {
+        http_response response = make_json_response(
+            http::status::method_not_allowed,
+            version,
+            keep_alive,
+            R"({"error":"Method not allowed"})");
+        response.set(http::field::allow, "GET");
+        _write_response(std::move(response));
+        return;
+      }
+      // Handle health checks directly on the I/O strand without touching the
+      // worker thread pool.
+      _write_response(make_json_response(
+          http::status::ok, version, keep_alive, R"({"status":"ok"})"));
+      return;
+    }
+
+    if (path == "/mcp") {
+      _write_response(make_json_response(
+          http::status::not_implemented,
+          version,
+          keep_alive,
+          R"({"error":"Not implemented"})"));
+      return;
+    }
+
     _write_response(make_json_response(
-        http::status::not_implemented,
-        request.version(),
-        request.keep_alive(),
-        R"({"error":"Not implemented"})"));
+        http::status::not_found,
+        version,
+        keep_alive,
+        R"({"error":"Not found"})"));
   }
 
   void _write_response(http_response response) {

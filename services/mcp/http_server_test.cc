@@ -122,7 +122,7 @@ TEST_F(McpHttpServerTest, RejectsInvalidOptions) {
       std::exception);
 }
 
-TEST_F(McpHttpServerTest, AllEndpointsReturnNotImplementedInitially) {
+TEST_F(McpHttpServerTest, StatusAndUnknownPathEndpoints) {
   running_server server(dispatcher);
   // Duplicate start() calls must be safe no-ops.
   server.server.start();
@@ -130,18 +130,24 @@ TEST_F(McpHttpServerTest, AllEndpointsReturnNotImplementedInitially) {
 
   const http::response<http::string_body> status_response = client.send(
       http::request<http::string_body>{http::verb::get, "/status", 11});
-  EXPECT_EQ(status_response.result(), http::status::not_implemented);
+  EXPECT_EQ(status_response.result(), http::status::ok);
   EXPECT_EQ(status_response[http::field::content_type], "application/json");
+  EXPECT_EQ(status_response.body(), R"({"status":"ok"})");
+
+  const http::response<http::string_body> post_status_response = client.send(
+      http::request<http::string_body>{http::verb::post, "/status", 11});
+  EXPECT_EQ(post_status_response.result(), http::status::method_not_allowed);
+  EXPECT_EQ(post_status_response[http::field::allow], "GET");
+
+  const http::response<http::string_body> missing_response = client.send(
+      http::request<http::string_body>{http::verb::get, "/unknown", 11});
+  EXPECT_EQ(missing_response.result(), http::status::not_found);
 
   http::request<http::string_body> mcp_request{http::verb::post, "/mcp", 11};
   mcp_request.body() = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
   const http::response<http::string_body> mcp_response =
       client.send(mcp_request);
   EXPECT_EQ(mcp_response.result(), http::status::not_implemented);
-
-  const http::response<http::string_body> unknown_response = client.send(
-      http::request<http::string_body>{http::verb::get, "/unknown", 11});
-  EXPECT_EQ(unknown_response.result(), http::status::not_implemented);
 }
 
 TEST_F(McpHttpServerTest, KeepAliveSupportsSequentialRequestsAndLargeBodies) {
