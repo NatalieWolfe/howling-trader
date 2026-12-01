@@ -33,11 +33,13 @@ cc_library(
     deps = [
         ":dispatcher",
         "//strings:format",
+        "//strings:json",
         "//strings:trim",
         "@abseil-cpp//absl/log",
         "@boost.asio",
         "@boost.beast",
         "@boost.url",
+        "@jsoncpp",
     ],
 )
 
@@ -48,9 +50,13 @@ cc_test(
     deps = [
         ":dispatcher",
         ":http_server",
+        ":resource_handler",
+        ":tool_handler",
+        "//strings:json",
         "@boost.asio",
         "@boost.beast",
         "@googletest//:gtest_main",
+        "@jsoncpp",
     ],
 )
 

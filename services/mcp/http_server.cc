@@ -4,6 +4,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <format>
 #include <memory>
 #include <mutex>
@@ -44,6 +45,7 @@
 #include "boost/url/scheme.hpp"
 #include "boost/url/url_view.hpp"
 #include "strings/format.h"
+#include "strings/json.h"
 #include "strings/trim.h"
 
 namespace howling::mcp {
@@ -150,8 +152,8 @@ bool accepts_json_response(const http_request& request) {
   }
 
   if (!specifies_accept_media_type) return true;
-  // Honor RFC 9110 media-range specificity: an explicit `application/json;q=0`
-  // overrides a broader wildcard such as `*/*;q=1`.
+  // Honor RFC 9110 media-range specificity: an explicit
+  // `application/json;q=0` overrides a broader wildcard such as `*/*;q=1`.
   if (exact_quality) return *exact_quality > 0.0;
   if (type_wildcard_quality) return *type_wildcard_quality > 0.0;
   return any_wildcard_quality > 0.0;
@@ -173,6 +175,14 @@ http_response make_json_response(
   response.keep_alive(keep_alive);
   response.set(http::field::content_type, "application/json");
   response.body() = std::move(body);
+  response.prepare_payload();
+  return response;
+}
+
+http_response make_empty_response(
+    http::status status, unsigned int version, bool keep_alive) {
+  http_response response{status, version};
+  response.keep_alive(keep_alive);
   response.prepare_payload();
   return response;
 }
@@ -395,13 +405,59 @@ private:
       return;
     }
 
-    // TODO: #226 - Wire POST /mcp dispatch onto the worker thread pool in the
-    // next PR.
-    _write_response(make_json_response(
-        http::status::not_implemented,
+    if (!_dispatch_mcp_request(
+            std::move(request.body()), version, keep_alive)) {
+      _write_response(make_json_response(
+          http::status::service_unavailable,
+          version,
+          /*keep_alive=*/false,
+          R"({"error":"Server shutting down"})"));
+    }
+  }
+
+  bool _dispatch_mcp_request(
+      std::string body, unsigned int version, bool keep_alive) {
+    std::shared_ptr<http_session> self = shared_from_this();
+    // Hold `state_mutex` while checking `stopped` and posting to the worker
+    // pool so `stop()` cannot join the pool while new work is being enqueued.
+    std::lock_guard<std::mutex> lock(_server->state_mutex);
+    if (_server->stopped) return false;
+
+    // Offload JSON-RPC dispatch to the worker thread pool so slow handlers
+    // never block network I/O or /status probes.
+    asio::post(
+        _server->worker_pool,
+        [self, body = std::move(body), version, keep_alive]() {
+          http_response response =
+              self->_run_mcp_dispatch(body, version, keep_alive);
+          asio::post(
+              self->_stream.get_executor(),
+              [self, response = std::move(response)]() mutable {
+                self->_write_response(std::move(response));
+              });
+        });
+    return true;
+  }
+
+  http_response _run_mcp_dispatch(
+      std::string_view body, unsigned int version, bool keep_alive) const {
+    try {
+      const dispatch_result result = _server->dispatcher.dispatch(body);
+      if (!result.has_response()) {
+        return make_empty_response(http::status::accepted, version, keep_alive);
+      }
+      return make_json_response(
+          http::status::ok, version, keep_alive, to_string(*result.response));
+    } catch (const std::exception& error) {
+      LOG(ERROR) << "MCP HTTP dispatch error: " << error.what();
+    } catch (...) {
+      LOG(ERROR) << "MCP HTTP dispatch failed with unknown exception.";
+    }
+    return make_json_response(
+        http::status::internal_server_error,
         version,
         keep_alive,
-        R"({"error":"Not implemented"})"));
+        R"({"error":"Internal server error"})");
   }
 
   static bool _has_valid_origin(const http_request& request) {
