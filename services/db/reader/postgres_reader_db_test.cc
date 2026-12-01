@@ -11,6 +11,7 @@
 #include "data/candle.pb.h"
 #include "data/market.pb.h"
 #include "data/stock.pb.h"
+#include "data/trade.pb.h"
 #include "libpq/libpq-fe.h"
 #include "services/db/environment.h"
 #include "services/db/pg/connection.h"
@@ -87,6 +88,25 @@ Market make_market(
   market.set_last(last);
   market.set_last_lots(last_lots);
   return market;
+}
+
+trading::TradeRecord make_trade(
+    stock::Symbol symbol,
+    system_clock::time_point executed_at,
+    trading::Action action,
+    double price,
+    int64_t quantity,
+    double confidence,
+    bool dry_run) {
+  trading::TradeRecord trade;
+  trade.set_symbol(symbol);
+  *trade.mutable_executed_at() = to_proto(executed_at);
+  trade.set_action(action);
+  trade.set_price(price);
+  trade.set_quantity(quantity);
+  trade.set_confidence(confidence);
+  trade.set_dry_run(dry_run);
+  return trade;
 }
 
 class PostgresReaderDbTest : public ::testing::Test {
@@ -315,8 +335,78 @@ TEST_F(PostgresReaderDbTest, ReadsMarketDataWithFilteringAndPagination) {
   EXPECT_EQ(second_page.rows[0].emitted_at, BASE_TIME + seconds{10});
 }
 
+TEST_F(PostgresReaderDbTest, ReadsTradesWithFiltersAndPagination) {
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{60},
+          trading::BUY,
+          100.0,
+          10,
+          0.9,
+          false))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{120},
+          trading::SELL,
+          110.0,
+          5,
+          0.7,
+          true))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{180},
+          trading::HOLD,
+          105.0,
+          0,
+          0.5,
+          false))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::AAPL,
+          BASE_TIME + seconds{240},
+          trading::BUY,
+          200.0,
+          2,
+          0.8,
+          false))
+      .get();
+
+  trade_page nvda_live = _reader->read_trades(
+      trade_query{
+          .symbol = stock::NVDA,
+          .dry_run = false,
+          .order = sort_order::ASCENDING,
+          .limit = 1,
+          .offset = 0});
+  ASSERT_EQ(nvda_live.rows.size(), 1u);
+  EXPECT_TRUE(nvda_live.has_more);
+  EXPECT_EQ(nvda_live.rows[0].symbol, stock::NVDA);
+  EXPECT_EQ(nvda_live.rows[0].action, trading::BUY);
+  EXPECT_DOUBLE_EQ(nvda_live.rows[0].price, 100.0);
+  EXPECT_EQ(nvda_live.rows[0].quantity, 10);
+  EXPECT_FALSE(nvda_live.rows[0].dry_run);
+
+  trade_page dry_run_sells = _reader->read_trades(
+      trade_query{
+          .action = trading::SELL,
+          .dry_run = true,
+          .order = sort_order::DESCENDING,
+          .limit = 10,
+          .offset = 0});
+  ASSERT_EQ(dry_run_sells.rows.size(), 1u);
+  EXPECT_FALSE(dry_run_sells.has_more);
+  EXPECT_EQ(dry_run_sells.rows[0].symbol, stock::NVDA);
+  EXPECT_EQ(dry_run_sells.rows[0].action, trading::SELL);
+  EXPECT_TRUE(dry_run_sells.rows[0].dry_run);
+}
+
 TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW((void)_reader->read_trades(trade_query{}), std::logic_error);
   EXPECT_THROW(
       (void)_reader->read_trading_summary(summary_query{}), std::logic_error);
   EXPECT_THROW((void)_reader->read_symbols_metadata(), std::logic_error);

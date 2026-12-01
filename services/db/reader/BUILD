@@ -35,6 +35,7 @@ cc_binary(
         "//data:candle_cc_proto",
         "//data:market_cc_proto",
         "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
         "//services:mock_security",
         "//services/db:environment",
         "//services/db:postgres_database",

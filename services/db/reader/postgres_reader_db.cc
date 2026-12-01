@@ -122,8 +122,31 @@ market_page postgres_reader_db::read_market_data(const market_query& query) {
   return page;
 }
 
-trade_page postgres_reader_db::read_trades(const trade_query& /*query*/) {
-  throw std::logic_error("Not implemented.");
+trade_page postgres_reader_db::read_trades(const trade_query& query) {
+  reader_internal::built_query built = reader_internal::build_trades_sql(query);
+  pg::query pg_query{
+      *_implementation->conn, built.sql, std::move(built.params)};
+
+  trade_page page;
+  while (pg_query.step()) {
+    trade_row row;
+    int32_t symbol_id = 0;
+    int32_t action_id = 0;
+    pg_query.read_all(
+        row.executed_at,
+        symbol_id,
+        action_id,
+        row.price,
+        row.quantity,
+        row.confidence,
+        row.dry_run);
+    row.symbol = static_cast<stock::Symbol>(symbol_id);
+    row.action = static_cast<trading::Action>(action_id);
+    page.rows.push_back(std::move(row));
+  }
+
+  finalize_page(page, query.limit);
+  return page;
 }
 
 std::vector<trading_summary_row>
