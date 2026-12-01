@@ -4,7 +4,9 @@ cc_library(
     name = "connection",
     srcs = ["connection.cc"],
     hdrs = ["connection.h"],
+    visibility = ["//services/db:__pkg__"],
     deps = [
+        ":connection_options",
         "@abseil-cpp//absl/log",
         "@postgres//:libpq",
     ],
@@ -16,8 +18,15 @@ cc_test(
     srcs = ["connection_test.cc"],
     deps = [
         ":connection",
+        ":connection_options",
         "@googletest//:gtest_main",
     ],
+)
+
+cc_library(
+    name = "connection_options",
+    hdrs = ["connection_options.h"],
+    visibility = ["//services/db:__pkg__"],
 )
 
 cc_library(
@@ -45,6 +54,7 @@ cc_library(
     name = "query",
     srcs = ["query.cc"],
     hdrs = ["query.h"],
+    visibility = ["//services/db:__pkg__"],
     deps = [
         ":connection",
         ":param_binder",
@@ -70,6 +80,7 @@ cc_library(
     name = "types",
     srcs = ["types.cc"],
     hdrs = ["types.h"],
+    visibility = ["//services/db:__pkg__"],
     deps = ["@abseil-cpp//absl/strings"],
 )
 

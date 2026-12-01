@@ -7,6 +7,7 @@
 
 #include "absl/log/log.h"
 #include "libpq/libpq-fe.h"
+#include "services/db/pg/connection_options.h"
 
 namespace howling::pg {
 namespace {

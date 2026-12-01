@@ -1,5 +1,6 @@
 #include "services/db/pg/connection.h"
 
+#include "services/db/pg/connection_options.h"
 #include "gtest/gtest.h"
 
 namespace howling::pg {
