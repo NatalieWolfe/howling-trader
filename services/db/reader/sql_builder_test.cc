@@ -220,5 +220,51 @@ TEST(ReaderSqlBuilderTest, BuildsBucketedCandlesSqlAndParams) {
       0);
 }
 
+TEST(ReaderSqlBuilderTest, BuildsMarketDataSqlAndParams) {
+  market_query bad_market{.symbol_id = 1, .limit = -5};
+  EXPECT_THROW(
+      (void)reader_internal::build_market_data_sql(bad_market),
+      std::invalid_argument);
+
+  system_clock::time_point start_time = BASE_TIME + seconds{60};
+  market_query query{
+      .symbol_id = 1,
+      .start_time = start_time,
+      .order = sort_order::DESC,
+      .limit = 100,
+      .offset = 5};
+  reader_internal::built_query built =
+      reader_internal::build_market_data_sql(query);
+  EXPECT_THAT(built.sql, HasSubstr("FROM market"));
+  EXPECT_THAT(built.sql, HasSubstr("WHERE symbol = $1"));
+  EXPECT_THAT(built.sql, HasSubstr("AND emitted_at >= $2"));
+  EXPECT_THAT(
+      built.sql, HasSubstr("ORDER BY emitted_at DESC LIMIT $3 OFFSET $4"));
+
+  ASSERT_EQ(built.params.count(), 4);
+  EXPECT_EQ(built.params.types()[0], pg::INT4_OID);
+  EXPECT_EQ(
+      pg::decode_int32(
+          built.params.values()[0], built.params.lengths()[0], pg::INT4_OID),
+      1);
+  EXPECT_EQ(built.params.types()[1], pg::TIMESTAMP_OID);
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          built.params.values()[1],
+          built.params.lengths()[1],
+          pg::TIMESTAMP_OID),
+      start_time);
+  EXPECT_EQ(built.params.types()[2], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[2], built.params.lengths()[2], pg::INT8_OID),
+      101);
+  EXPECT_EQ(built.params.types()[3], pg::INT8_OID);
+  EXPECT_EQ(
+      pg::decode_int64(
+          built.params.values()[3], built.params.lengths()[3], pg::INT8_OID),
+      5);
+}
+
 } // namespace
 } // namespace howling

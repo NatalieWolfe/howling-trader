@@ -135,4 +135,30 @@ built_query build_candles_sql(const candle_query& query) {
   return builder.finish(std::move(sql));
 }
 
+built_query build_market_data_sql(const market_query& query) {
+  validate_pagination(query.limit, query.offset);
+
+  query_builder builder;
+  std::string symbol_param = builder.bind(query.symbol_id);
+  std::string sql = std::format(
+      R"sql(
+        SELECT
+          symbol, emitted_at, bid, bid_lots, ask, ask_lots, last, last_lots
+        FROM market
+        WHERE symbol = {})sql",
+      symbol_param);
+  append_time_range_and_pagination(
+      sql,
+      builder,
+      "emitted_at",
+      query.start_time,
+      query.end_time,
+      "",
+      "emitted_at",
+      query.order,
+      query.limit,
+      query.offset);
+  return builder.finish(std::move(sql));
+}
+
 } // namespace howling::reader_internal

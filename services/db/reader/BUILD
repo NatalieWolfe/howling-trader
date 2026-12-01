@@ -91,6 +91,7 @@ cc_binary(
         ":postgres_reader_db",
         ":reader_db",
         "//data:candle_cc_proto",
+        "//data:market_cc_proto",
         "//data:stock_cc_proto",
         "//services:mock_security",
         "//services/db:environment",

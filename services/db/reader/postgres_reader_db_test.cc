@@ -9,6 +9,7 @@
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
 #include "data/candle.pb.h"
+#include "data/market.pb.h"
 #include "data/stock.pb.h"
 #include "libpq/libpq-fe.h"
 #include "services/db/environment.h"
@@ -65,6 +66,27 @@ Candle make_candle(
   candle.set_low(low);
   candle.set_volume(volume);
   return candle;
+}
+
+Market make_market(
+    stock::Symbol symbol,
+    system_clock::time_point emitted_at,
+    double bid,
+    int64_t bid_lots,
+    double ask,
+    int64_t ask_lots,
+    double last,
+    int64_t last_lots) {
+  Market market;
+  market.set_symbol(symbol);
+  *market.mutable_emitted_at() = to_proto(emitted_at);
+  market.set_bid(bid);
+  market.set_bid_lots(bid_lots);
+  market.set_ask(ask);
+  market.set_ask_lots(ask_lots);
+  market.set_last(last);
+  market.set_last_lots(last_lots);
+  return market;
 }
 
 class PostgresReaderDbTest : public ::testing::Test {
@@ -239,9 +261,60 @@ TEST_F(PostgresReaderDbTest, ReadsRawAndBucketedCandlesWithPagination) {
   EXPECT_EQ(second_bucket.duration_us, 300'000'000);
 }
 
+TEST_F(PostgresReaderDbTest, ReadsMarketDataWithFilteringAndPagination) {
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{10}, 100.0, 5, 100.5, 6, 100.2, 7))
+      .get();
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{20}, 101.0, 8, 101.5, 9, 101.2, 10))
+      .get();
+  _writer
+      ->save(make_market(
+          stock::NVDA,
+          BASE_TIME + seconds{30},
+          102.0,
+          11,
+          102.5,
+          12,
+          102.2,
+          13))
+      .get();
+  _writer
+      ->save(make_market(
+          stock::AAPL, BASE_TIME + seconds{15}, 200.0, 1, 200.5, 2, 200.2, 3))
+      .get();
+
+  market_page first_page = _reader->read_market_data(
+      market_query{
+          .symbol_id = static_cast<int32_t>(stock::NVDA),
+          .order = sort_order::DESC,
+          .limit = 2,
+          .offset = 0});
+  ASSERT_EQ(first_page.rows.size(), 2u);
+  EXPECT_TRUE(first_page.has_more);
+  EXPECT_EQ(first_page.rows[0].emitted_at, BASE_TIME + seconds{30});
+  EXPECT_DOUBLE_EQ(first_page.rows[0].bid, 102.0);
+  EXPECT_EQ(first_page.rows[0].bid_lots, 11);
+  EXPECT_DOUBLE_EQ(first_page.rows[0].ask, 102.5);
+  EXPECT_EQ(first_page.rows[0].ask_lots, 12);
+  EXPECT_DOUBLE_EQ(first_page.rows[0].last, 102.2);
+  EXPECT_EQ(first_page.rows[0].last_lots, 13);
+  EXPECT_EQ(first_page.rows[1].emitted_at, BASE_TIME + seconds{20});
+
+  market_page second_page = _reader->read_market_data(
+      market_query{
+          .symbol_id = static_cast<int32_t>(stock::NVDA),
+          .order = sort_order::DESC,
+          .limit = 2,
+          .offset = 2});
+  ASSERT_EQ(second_page.rows.size(), 1u);
+  EXPECT_FALSE(second_page.has_more);
+  EXPECT_EQ(second_page.rows[0].emitted_at, BASE_TIME + seconds{10});
+}
+
 TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW(
-      (void)_reader->read_market_data(market_query{}), std::logic_error);
   EXPECT_THROW((void)_reader->read_trades(trade_query{}), std::logic_error);
   EXPECT_THROW(
       (void)_reader->read_trading_summary(summary_query{}), std::logic_error);
