@@ -21,3 +21,31 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "validation",
+    srcs = ["validation.cc"],
+    hdrs = ["validation.h"],
+    deps = [
+        ":timestamp",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "validation_test",
+    srcs = ["validation_test.cc"],
+    deps = [
+        ":validation",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
