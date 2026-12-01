@@ -1,0 +1,148 @@
+#include "services/db/reader/sql_builder.h"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+#include "services/db/pg/types.h"
+#include "services/db/reader/reader_db.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+
+namespace howling {
+namespace {
+
+using ::std::chrono::seconds;
+using ::std::chrono::system_clock;
+using ::testing::HasSubstr;
+
+constexpr system_clock::time_point BASE_TIME{seconds{1'700'000'000}};
+
+std::string_view bound_view(const pg::param_binder& params, int index) {
+  return std::string_view{
+      params.values()[index],
+      static_cast<std::size_t>(params.lengths()[index])};
+}
+
+TEST(ReaderSqlBuilderTest, ValidatesPaginationBounds) {
+  EXPECT_NO_THROW(reader_internal::validate_pagination(1, 0));
+  EXPECT_NO_THROW(reader_internal::validate_pagination(100, 50));
+
+  EXPECT_THROW(
+      reader_internal::validate_pagination(0, 0), std::invalid_argument);
+  EXPECT_THROW(
+      reader_internal::validate_pagination(-5, 0), std::invalid_argument);
+  EXPECT_THROW(
+      reader_internal::validate_pagination(10, -1), std::invalid_argument);
+}
+
+TEST(ReaderSqlBuilderTest, BindsPositionalParametersForWholeQuery) {
+  reader_internal::query_builder builder{R"sql(
+    SELECT * FROM candles WHERE symbol = $1 AND opened_at >= $2
+    UNION ALL
+    SELECT * FROM candles WHERE symbol = $1 AND opened_at <= $2
+  )sql"};
+  builder.bind(int32_t{7}).bind(BASE_TIME);
+
+  reader_internal::built_query built = builder.finish();
+  EXPECT_THAT(built.sql, HasSubstr("WHERE symbol = $1 AND opened_at >= $2"));
+  EXPECT_THAT(built.sql, HasSubstr("WHERE symbol = $1 AND opened_at <= $2"));
+  ASSERT_EQ(built.params.count(), 2);
+  EXPECT_EQ(built.params.types()[0], pg::type_id_for<int32_t>());
+  EXPECT_EQ(
+      pg::decode_int32(bound_view(built.params, 0), built.params.types()[0]),
+      7);
+  EXPECT_EQ(
+      built.params.types()[1], pg::type_id_for<system_clock::time_point>());
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          bound_view(built.params, 1), built.params.types()[1]),
+      BASE_TIME);
+}
+
+TEST(ReaderSqlBuilderTest, AppendsTimeRangeVariants) {
+  system_clock::time_point start_time = BASE_TIME;
+  system_clock::time_point end_time = BASE_TIME + seconds{600};
+
+  // Both bounds use BETWEEN.
+  {
+    reader_internal::query_builder builder{"SELECT * FROM candles WHERE TRUE"};
+    builder.append_time_range("opened_at", start_time, end_time);
+    reader_internal::built_query built = builder.finish();
+    EXPECT_THAT(built.sql, HasSubstr("AND opened_at BETWEEN $1 AND $2"));
+    ASSERT_EQ(built.params.count(), 2);
+  }
+
+  // Start bound only uses >=.
+  {
+    reader_internal::query_builder builder{"SELECT * FROM candles WHERE TRUE"};
+    builder.append_time_range("opened_at", start_time, std::nullopt);
+    reader_internal::built_query built = builder.finish();
+    EXPECT_THAT(built.sql, HasSubstr("AND opened_at >= $1"));
+    ASSERT_EQ(built.params.count(), 1);
+  }
+
+  // End bound only uses <=.
+  {
+    reader_internal::query_builder builder{"SELECT * FROM candles WHERE TRUE"};
+    builder.append_time_range("opened_at", std::nullopt, end_time);
+    reader_internal::built_query built = builder.finish();
+    EXPECT_THAT(built.sql, HasSubstr("AND opened_at <= $1"));
+    ASSERT_EQ(built.params.count(), 1);
+  }
+}
+
+TEST(ReaderSqlBuilderTest, AppendsTimeRangeGroupOrderAndPagination) {
+  system_clock::time_point start_time = BASE_TIME;
+  system_clock::time_point end_time = BASE_TIME + seconds{600};
+
+  reader_internal::query_builder builder{"SELECT * FROM candles WHERE TRUE"};
+  builder.append_time_range("opened_at", start_time, end_time)
+      .append_group_by("opened_at")
+      .append_order_by("opened_at", sort_order::ASCENDING)
+      .append_pagination(25, 10);
+  reader_internal::built_query built = builder.finish();
+
+  EXPECT_THAT(built.sql, HasSubstr("AND opened_at BETWEEN $1 AND $2"));
+  EXPECT_THAT(
+      built.sql,
+      HasSubstr(
+          "GROUP BY opened_at ORDER BY opened_at ASC LIMIT $3 OFFSET $4"));
+
+  ASSERT_EQ(built.params.count(), 4);
+  EXPECT_EQ(
+      built.params.types()[0], pg::type_id_for<system_clock::time_point>());
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          bound_view(built.params, 0), built.params.types()[0]),
+      start_time);
+  EXPECT_EQ(
+      built.params.types()[1], pg::type_id_for<system_clock::time_point>());
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          bound_view(built.params, 1), built.params.types()[1]),
+      end_time);
+  EXPECT_EQ(built.params.types()[2], pg::type_id_for<int64_t>());
+  EXPECT_EQ(
+      pg::decode_int64(bound_view(built.params, 2), built.params.types()[2]),
+      26);
+  EXPECT_EQ(built.params.types()[3], pg::type_id_for<int64_t>());
+  EXPECT_EQ(
+      pg::decode_int64(bound_view(built.params, 3), built.params.types()[3]),
+      10);
+}
+
+TEST(ReaderSqlBuilderTest, RejectsEmptyGroupByAndOrderByColumns) {
+  reader_internal::query_builder builder{"SELECT 1"};
+  EXPECT_THROW((void)builder.append_group_by(""), std::invalid_argument);
+  EXPECT_THROW(
+      (void)builder.append_order_by("", sort_order::DESCENDING),
+      std::invalid_argument);
+}
+
+} // namespace
+} // namespace howling
