@@ -1,12 +1,14 @@
 #include "services/mcp/dispatcher.h"
 
 #include <exception>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "services/mcp/tool_handler.h"
 #include "strings/json.h"
 #include "json/value.h"
 
@@ -71,6 +73,22 @@ mcp_dispatcher::mcp_dispatcher(server_info info)
   if (_server_info.version.empty()) {
     throw std::invalid_argument("Server version must not be empty.");
   }
+}
+
+void mcp_dispatcher::register_tool(std::unique_ptr<tool_handler> handler) {
+  if (!handler) {
+    throw std::invalid_argument("Tool handler must not be null.");
+  }
+  const std::string name(handler->name());
+  if (name.empty()) {
+    throw std::invalid_argument("Tool handler name must not be empty.");
+  }
+  _tools.reserve(_tools.size() + 1);
+  auto [itr, inserted] = _tool_index.try_emplace(name, handler.get());
+  if (!inserted) {
+    throw std::invalid_argument("Duplicate tool handler name: " + name);
+  }
+  _tools.push_back(std::move(handler));
 }
 
 dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
@@ -168,8 +186,12 @@ dispatch_result mcp_dispatcher::_dispatch_method(
       return dispatch_result{
           .response = make_result_response(id, Json::Value(Json::objectValue))};
     }
-    // TODO: #226 - Dispatch tools/list, tools/call, resources/list, and
-    // resources/read to registered handlers in follow-up PRs.
+    if (method == "tools/list") {
+      return dispatch_result{
+          .response = make_result_response(id, _handle_tools_list())};
+    }
+    // TODO: #226 - Dispatch tools/call, resources/list, and resources/read to
+    // registered handlers in follow-up PRs.
   } catch (const std::exception& error) {
     return dispatch_result{
         .response =
@@ -200,6 +222,23 @@ Json::Value mcp_dispatcher::_handle_initialize() const {
   result["protocolVersion"] = std::string(MCP_PROTOCOL_VERSION);
   result["capabilities"] = std::move(capabilities);
   result["serverInfo"] = std::move(info);
+  return result;
+}
+
+Json::Value mcp_dispatcher::_handle_tools_list() const {
+  Json::Value tools(Json::arrayValue);
+  for (const std::unique_ptr<tool_handler>& handler : _tools) {
+    Json::Value entry(Json::objectValue);
+    entry["name"] = std::string(handler->name());
+    entry["description"] = std::string(handler->description());
+    entry["inputSchema"] = handler->input_schema();
+    Json::Value annotations = handler->annotations().to_json();
+    if (!annotations.empty()) entry["annotations"] = std::move(annotations);
+    tools.append(std::move(entry));
+  }
+
+  Json::Value result(Json::objectValue);
+  result["tools"] = std::move(tools);
   return result;
 }
 

@@ -5,6 +5,7 @@ cc_library(
     srcs = ["dispatcher.cc"],
     hdrs = ["dispatcher.h"],
     deps = [
+        ":tool_handler",
         "//strings:json",
         "@jsoncpp",
     ],
@@ -16,7 +17,20 @@ cc_test(
     srcs = ["dispatcher_test.cc"],
     deps = [
         ":dispatcher",
+        ":mock_tool_handler",
+        ":tool_handler",
         "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
+    name = "mock_tool_handler",
+    testonly = True,
+    hdrs = ["mock_tool_handler.h"],
+    deps = [
+        ":tool_handler",
+        "@googletest//:gtest",
         "@jsoncpp",
     ],
 )
