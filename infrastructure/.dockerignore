@@ -1,0 +1,4 @@
+# Keep infrastructure/.env secrets and unrelated files out of the Docker build
+# context for caddy.Dockerfile.
+*
+!caddy.Dockerfile
