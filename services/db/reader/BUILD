@@ -5,6 +5,7 @@ cc_library(
     name = "mock_reader_db",
     testonly = True,
     hdrs = ["mock_reader_db.h"],
+    visibility = ["//services/reader_mcp:__subpackages__"],
     deps = [
         ":reader_db",
         "@googletest//:gtest",
