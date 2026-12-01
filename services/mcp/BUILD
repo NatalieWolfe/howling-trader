@@ -31,9 +31,11 @@ cc_library(
     hdrs = ["http_server.h"],
     deps = [
         ":dispatcher",
+        "//strings:json",
         "@abseil-cpp//absl/log",
         "@boost.asio",
         "@boost.beast",
+        "@jsoncpp",
     ],
 )
 
@@ -56,8 +58,12 @@ cc_test(
     deps = [
         ":dispatcher",
         ":http_server",
+        ":resource_handler",
+        ":tool_handler",
+        "//strings:json",
         "@boost.asio",
         "@boost.beast",
         "@googletest//:gtest_main",
+        "@jsoncpp",
     ],
 )
