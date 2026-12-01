@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -34,6 +35,7 @@
 #include "boost/beast/http/string_body.hpp"
 #include "boost/beast/http/verb.hpp"
 #include "boost/beast/http/write.hpp"
+#include "strings/json.h"
 
 namespace howling::mcp {
 namespace {
@@ -198,6 +200,14 @@ http_response make_json_response(
   response.keep_alive(keep_alive);
   response.set(http::field::content_type, "application/json");
   response.body() = std::move(body);
+  response.prepare_payload();
+  return response;
+}
+
+http_response make_empty_response(
+    http::status status, unsigned int version, bool keep_alive) {
+  http_response response{status, version};
+  response.keep_alive(keep_alive);
   response.prepare_payload();
   return response;
 }
@@ -429,11 +439,64 @@ private:
         return;
       }
 
-      _write_response(make_json_response(
-          http::status::not_implemented,
-          version,
-          keep_alive,
-          R"({"error":"Not implemented"})"));
+      // Hold `state_mutex` while checking `stopped` and posting to the worker
+      // pool so `stop()` cannot join the pool while new work is being enqueued.
+      std::shared_ptr<http_session> self = shared_from_this();
+      std::string body = std::move(request.body());
+      bool dispatched = false;
+      {
+        std::lock_guard<std::mutex> lock(_server->state_mutex);
+        if (!_server->stopped) {
+          dispatched = true;
+          // Offload JSON-RPC dispatch to the worker thread pool so slow
+          // handlers never block network I/O or /status probes.
+          asio::post(
+              _server->worker_pool,
+              [self, body = std::move(body), version, keep_alive]() {
+                http_response response;
+                try {
+                  const dispatch_result result =
+                      self->_server->dispatcher.dispatch(body);
+                  response = !result.has_response()
+                      ? make_empty_response(
+                            http::status::accepted, version, keep_alive)
+                      : make_json_response(
+                            http::status::ok,
+                            version,
+                            keep_alive,
+                            to_string(*result.response));
+                } catch (const std::exception& error) {
+                  LOG(ERROR) << "MCP HTTP dispatch error: " << error.what();
+                  response = make_json_response(
+                      http::status::internal_server_error,
+                      version,
+                      keep_alive,
+                      R"({"error":"Internal server error"})");
+                } catch (...) {
+                  LOG(ERROR)
+                      << "MCP HTTP dispatch failed with unknown exception.";
+                  response = make_json_response(
+                      http::status::internal_server_error,
+                      version,
+                      keep_alive,
+                      R"({"error":"Internal server error"})");
+                }
+
+                asio::post(
+                    self->_stream.get_executor(),
+                    [self, response = std::move(response)]() mutable {
+                      self->_write_response(std::move(response));
+                    });
+              });
+        }
+      }
+      if (!dispatched) {
+        _write_response(make_json_response(
+            http::status::service_unavailable,
+            version,
+            false,
+            R"({"error":"Server shutting down"})"));
+      }
       return;
     }
 
