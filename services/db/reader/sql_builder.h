@@ -126,4 +126,12 @@ void validate_pagination(int32_t limit, int32_t offset);
  */
 [[nodiscard]] built_query build_candles_sql(const candle_query& query);
 
+/**
+ * @brief Builds parameterized SQL and bound parameters for reading market
+ * ticks.
+ *
+ * @throws std::invalid_argument if pagination is invalid.
+ */
+[[nodiscard]] built_query build_market_data_sql(const market_query& query);
+
 } // namespace howling::reader_internal
