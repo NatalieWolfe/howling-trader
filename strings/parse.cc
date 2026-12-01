@@ -3,10 +3,14 @@
 #include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <format>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+
+#include "absl/time/time.h"
 
 namespace howling {
 namespace {
@@ -43,6 +47,32 @@ system_clock::time_point parse_timepoint(std::string_view timepoint_str) {
         hours{h} + minutes{min} + std::chrono::seconds{s};
   }
   return {};
+}
+
+system_clock::time_point parse_iso8601(std::string_view value) {
+  if (value.empty()) {
+    throw std::invalid_argument("Timestamp must not be empty.");
+  }
+  absl::Time parsed;
+  std::string error;
+  if (!absl::ParseTime(absl::RFC3339_full, value, &parsed, &error)) {
+    throw std::invalid_argument(
+        std::format("Invalid ISO-8601 timestamp \"{}\": {}", value, error));
+  }
+  static const absl::Time MIN_SUPPORTED = absl::UnixEpoch();
+  static const absl::Time MAX_SUPPORTED =
+      absl::FromChrono(system_clock::time_point::max());
+  if (parsed < MIN_SUPPORTED || parsed > MAX_SUPPORTED) {
+    throw std::out_of_range(
+        std::format(
+            "Timestamp \"{}\" is outside the supported range [{}, {}].",
+            value,
+            absl::FormatTime(
+                "%Y-%m-%dT%H:%M:%E*SZ", MIN_SUPPORTED, absl::UTCTimeZone()),
+            absl::FormatTime(
+                "%Y-%m-%dT%H:%M:%E*SZ", MAX_SUPPORTED, absl::UTCTimeZone())));
+  }
+  return absl::ToChronoTime(parsed);
 }
 
 milliseconds parse_duration(std::string_view duration_str) {

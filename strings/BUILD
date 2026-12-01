@@ -6,6 +6,7 @@ cc_library(
     name = "format",
     srcs = ["format.cc"],
     hdrs = ["format.h"],
+    deps = ["@abseil-cpp//absl/time"],
 )
 
 cc_test(
@@ -39,6 +40,7 @@ cc_library(
     name = "parse",
     srcs = ["parse.cc"],
     hdrs = ["parse.h"],
+    deps = ["@abseil-cpp//absl/time"],
 )
 
 cc_test(
