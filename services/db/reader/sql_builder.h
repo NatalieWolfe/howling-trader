@@ -113,4 +113,15 @@ void append_time_range_and_pagination(
  */
 [[nodiscard]] std::string_view actions_metadata_sql();
 
+/**
+ * @brief Returns SQL for reading the current schema version.
+ */
+[[nodiscard]] std::string_view schema_version_sql();
+
+/**
+ * @brief Returns SQL for reading allowlisted table/column metadata from
+ * information_schema.columns.
+ */
+[[nodiscard]] std::string_view schema_columns_sql();
+
 } // namespace howling::reader_internal

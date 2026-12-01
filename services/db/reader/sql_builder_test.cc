@@ -457,5 +457,20 @@ TEST(ReaderSqlBuilderTest, ActionsMetadataQuerySelectsEnumActionsOrdered) {
   EXPECT_THAT(actions_sql, HasSubstr("ORDER BY id ASC"));
 }
 
+TEST(ReaderSqlBuilderTest, SchemaMetadataQueryAllowlistsTablesAndExcludesAuth) {
+  EXPECT_THAT(
+      reader_internal::schema_version_sql(), HasSubstr("FROM howling_version"));
+
+  std::string_view schema_sql = reader_internal::schema_columns_sql();
+  EXPECT_THAT(schema_sql, HasSubstr("'candles'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'market'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'trades'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'v_trades'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'enum_symbols'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'enum_actions'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'howling_version'"));
+  EXPECT_THAT(schema_sql, Not(HasSubstr("auth_tokens")));
+}
+
 } // namespace
 } // namespace howling

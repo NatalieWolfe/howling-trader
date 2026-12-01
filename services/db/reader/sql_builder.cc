@@ -389,4 +389,32 @@ std::string_view actions_metadata_sql() {
     ORDER BY id ASC)sql";
 }
 
+std::string_view schema_version_sql() {
+  return R"sql(
+    SELECT v
+    FROM howling_version
+    LIMIT 1)sql";
+}
+
+std::string_view schema_columns_sql() {
+  return R"sql(
+    SELECT
+      table_name::TEXT,
+      column_name::TEXT,
+      data_type::TEXT,
+      (is_nullable = 'YES') AS is_nullable
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name IN (
+        'candles',
+        'market',
+        'trades',
+        'v_trades',
+        'enum_symbols',
+        'enum_actions',
+        'howling_version'
+      )
+    ORDER BY table_name ASC, ordinal_position ASC)sql";
+}
+
 } // namespace howling::reader_internal
