@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include "services/mcp/mock_resource_handler.h"
 #include "services/mcp/mock_tool_handler.h"
 #include "services/mcp/tool_handler.h"
 #include "gmock/gmock.h"
@@ -37,6 +38,21 @@ std::unique_ptr<NiceMock<mock_tool_handler>> make_mock_tool(
   ON_CALL(*handler, input_schema()).WillByDefault(Return(make_simple_schema()));
   ON_CALL(*handler, annotations()).WillByDefault(Return(annotations));
   ON_CALL(*handler, call(_)).WillByDefault(Return(tool_result::ok("ok")));
+  return handler;
+}
+
+std::unique_ptr<NiceMock<mock_resource_handler>> make_mock_resource(
+    std::string_view uri,
+    std::string_view name,
+    std::string_view description = "Test resource.",
+    std::string_view mime_type = "text/plain",
+    std::string content = "") {
+  auto handler = std::make_unique<NiceMock<mock_resource_handler>>();
+  ON_CALL(*handler, uri()).WillByDefault(Return(uri));
+  ON_CALL(*handler, name()).WillByDefault(Return(name));
+  ON_CALL(*handler, description()).WillByDefault(Return(description));
+  ON_CALL(*handler, mime_type()).WillByDefault(Return(mime_type));
+  ON_CALL(*handler, read()).WillByDefault(Return(std::move(content)));
   return handler;
 }
 
@@ -316,14 +332,42 @@ TEST_F(McpDispatcherTest, ToolsCallInvalidParamsReturnsInvalidParams) {
       JSONRPC_INVALID_PARAMS);
 }
 
-TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
-  const dispatch_result resources_list = dispatcher.dispatch(
-      R"({"jsonrpc":"2.0","id":3,"method":"resources/list"})");
-  ASSERT_TRUE(resources_list.has_response());
-  EXPECT_EQ(
-      (*resources_list.response)["error"]["code"].asInt(),
-      JSONRPC_METHOD_NOT_FOUND);
+TEST_F(McpDispatcherTest, ResourcesListReturnsRegisteredResource) {
+  dispatcher.register_resource(make_mock_resource(
+      "howling://symbols",
+      "Symbols",
+      "Available trading symbols.",
+      "application/json",
+      R"({"symbols":["AAPL","SPY"]})"));
 
+  const dispatch_result list_result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":10,"method":"resources/list"})");
+  ASSERT_TRUE(list_result.has_response());
+  const Json::Value& resources = (*list_result.response)["result"]["resources"];
+  ASSERT_EQ(resources.size(), 1u);
+  EXPECT_EQ(resources[0]["uri"].asString(), "howling://symbols");
+  EXPECT_EQ(resources[0]["name"].asString(), "Symbols");
+  EXPECT_EQ(
+      resources[0]["description"].asString(), "Available trading symbols.");
+  EXPECT_EQ(resources[0]["mimeType"].asString(), "application/json");
+}
+
+TEST_F(McpDispatcherTest, ResourcesListCatchesHandlerExceptions) {
+  auto handler = make_mock_resource("howling://broken-list", "BrokenList");
+  ON_CALL(*handler, description())
+      .WillByDefault(Throw(std::runtime_error("description failure")));
+  dispatcher.register_resource(std::move(handler));
+
+  const dispatch_result result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":21,"method":"resources/list"})");
+  ASSERT_TRUE(result.has_response());
+  EXPECT_EQ(
+      (*result.response)["error"]["code"].asInt(), JSONRPC_INTERNAL_ERROR);
+  EXPECT_EQ(
+      (*result.response)["error"]["message"].asString(), "description failure");
+}
+
+TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
   const dispatch_result resources_read = dispatcher.dispatch(R"json({
     "jsonrpc": "2.0",
     "id": 4,
@@ -399,14 +443,32 @@ TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
       std::invalid_argument);
 
   EXPECT_THROW(dispatcher.register_tool(nullptr), std::invalid_argument);
+  EXPECT_THROW(dispatcher.register_resource(nullptr), std::invalid_argument);
 
   EXPECT_THROW(
       dispatcher.register_tool(make_mock_tool("", "Missing name.")),
       std::invalid_argument);
 
+  EXPECT_THROW(
+      dispatcher.register_resource(
+          make_mock_resource("", "MissingUri", "Missing URI.")),
+      std::invalid_argument);
+
+  EXPECT_THROW(
+      dispatcher.register_resource(
+          make_mock_resource("howling://missing-name", "", "Missing name.")),
+      std::invalid_argument);
+
   dispatcher.register_tool(make_mock_tool("duplicate_tool", "First."));
   EXPECT_THROW(
       dispatcher.register_tool(make_mock_tool("duplicate_tool", "Second.")),
+      std::invalid_argument);
+
+  dispatcher.register_resource(make_mock_resource(
+      "howling://duplicate", "First", "First.", "text/plain", "a"));
+  EXPECT_THROW(
+      dispatcher.register_resource(make_mock_resource(
+          "howling://duplicate", "Second", "Second.", "text/plain", "b")),
       std::invalid_argument);
 }
 
