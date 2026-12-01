@@ -362,7 +362,7 @@ TEST_F(McpDispatcherTest, ToolsCallInvalidParamsReturnsInvalidParams) {
       JSONRPC_INVALID_PARAMS);
 }
 
-TEST_F(McpDispatcherTest, ResourcesListReturnsRegisteredResource) {
+TEST_F(McpDispatcherTest, ResourcesListAndReadReturnRegisteredResource) {
   dispatcher.register_resource(
       std::make_unique<fake_resource_handler>(
           "howling://symbols",
@@ -381,6 +381,15 @@ TEST_F(McpDispatcherTest, ResourcesListReturnsRegisteredResource) {
   EXPECT_EQ(
       resources[0]["description"].asString(), "Available trading symbols.");
   EXPECT_EQ(resources[0]["mimeType"].asString(), "application/json");
+
+  const dispatch_result read_result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":11,"method":"resources/read","params":{"uri":"howling://symbols"}})");
+  ASSERT_TRUE(read_result.has_response());
+  const Json::Value& contents = (*read_result.response)["result"]["contents"];
+  ASSERT_EQ(contents.size(), 1u);
+  EXPECT_EQ(contents[0]["uri"].asString(), "howling://symbols");
+  EXPECT_EQ(contents[0]["mimeType"].asString(), "application/json");
+  EXPECT_EQ(contents[0]["text"].asString(), R"({"symbols":["AAPL","SPY"]})");
 }
 
 TEST_F(McpDispatcherTest, ResourcesListCatchesHandlerExceptions) {
@@ -396,13 +405,34 @@ TEST_F(McpDispatcherTest, ResourcesListCatchesHandlerExceptions) {
       (*result.response)["error"]["message"].asString(), "description failure");
 }
 
-TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
-  const dispatch_result resources_read = dispatcher.dispatch(
-      R"({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"howling://x"}})");
-  ASSERT_TRUE(resources_read.has_response());
+TEST_F(McpDispatcherTest, ResourcesReadErrorsForUnknownUriAndExceptions) {
+  dispatcher.register_resource(
+      std::make_unique<fake_resource_handler>(
+          "howling://broken",
+          "Broken",
+          "Always throws.",
+          "text/plain",
+          []() -> std::string {
+            throw std::runtime_error("database unavailable");
+          }));
+
+  const dispatch_result unknown = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"howling://missing"}})");
+  ASSERT_TRUE(unknown.has_response());
   EXPECT_EQ(
-      (*resources_read.response)["error"]["code"].asInt(),
-      JSONRPC_METHOD_NOT_FOUND);
+      (*unknown.response)["error"]["code"].asInt(), MCP_RESOURCE_NOT_FOUND);
+  EXPECT_EQ(
+      (*unknown.response)["error"]["data"]["uri"].asString(),
+      "howling://missing");
+
+  const dispatch_result failed = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":13,"method":"resources/read","params":{"uri":"howling://broken"}})");
+  ASSERT_TRUE(failed.has_response());
+  EXPECT_EQ(
+      (*failed.response)["error"]["code"].asInt(), JSONRPC_INTERNAL_ERROR);
+  EXPECT_EQ(
+      (*failed.response)["error"]["message"].asString(),
+      "database unavailable");
 }
 
 TEST_F(McpDispatcherTest, ProtocolErrorsReturnStandardJsonRpcCodes) {
