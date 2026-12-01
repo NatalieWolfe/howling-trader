@@ -1,6 +1,7 @@
 #include "services/mcp/dispatcher.h"
 
 #include <exception>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -52,6 +53,22 @@ mcp_dispatcher::mcp_dispatcher(server_info info)
   if (_server_info.version.empty()) {
     throw std::invalid_argument("Server version must not be empty.");
   }
+}
+
+void mcp_dispatcher::register_tool(std::unique_ptr<tool_handler> handler) {
+  if (!handler) {
+    throw std::invalid_argument("Tool handler must not be null.");
+  }
+  const std::string name(handler->name());
+  if (name.empty()) {
+    throw std::invalid_argument("Tool handler name must not be empty.");
+  }
+  if (_tool_index.contains(name)) {
+    throw std::invalid_argument("Duplicate tool handler name: " + name);
+  }
+  tool_handler* raw_handler = handler.get();
+  _tools.push_back(std::move(handler));
+  _tool_index.emplace(name, raw_handler);
 }
 
 dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
@@ -151,6 +168,10 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
       return dispatch_result{
           .response = make_result_response(id, Json::Value(Json::objectValue))};
     }
+    if (method == "tools/list") {
+      return dispatch_result{
+          .response = make_result_response(id, _handle_tools_list())};
+    }
   } catch (const std::exception& error) {
     return dispatch_result{
         .response =
@@ -179,6 +200,23 @@ Json::Value mcp_dispatcher::_handle_initialize() const {
   result["protocolVersion"] = std::string(MCP_PROTOCOL_VERSION);
   result["capabilities"] = std::move(capabilities);
   result["serverInfo"] = std::move(info);
+  return result;
+}
+
+Json::Value mcp_dispatcher::_handle_tools_list() const {
+  Json::Value tools(Json::arrayValue);
+  for (const std::unique_ptr<tool_handler>& handler : _tools) {
+    Json::Value entry(Json::objectValue);
+    entry["name"] = std::string(handler->name());
+    entry["description"] = std::string(handler->description());
+    entry["inputSchema"] = handler->input_schema();
+    Json::Value annotations = handler->annotations().to_json();
+    if (!annotations.empty()) entry["annotations"] = std::move(annotations);
+    tools.append(std::move(entry));
+  }
+
+  Json::Value result(Json::objectValue);
+  result["tools"] = std::move(tools);
   return result;
 }
 

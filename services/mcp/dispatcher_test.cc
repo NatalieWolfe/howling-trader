@@ -1,12 +1,64 @@
 #include "services/mcp/dispatcher.h"
 
+#include <functional>
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
 
+#include "services/mcp/tool_handler.h"
 #include "gtest/gtest.h"
 #include "json/value.h"
 
 namespace howling::mcp {
 namespace {
+
+class fake_tool_handler : public tool_handler {
+public:
+  using callback_type = std::function<tool_result(const Json::Value&)>;
+
+  fake_tool_handler(
+      std::string name,
+      std::string description,
+      Json::Value schema,
+      tool_annotations annotations,
+      callback_type callback)
+      : _name(std::move(name)), _description(std::move(description)),
+        _schema(std::move(schema)), _annotations(annotations),
+        _callback(std::move(callback)) {}
+
+  std::string_view name() const override { return _name; }
+  std::string_view description() const override { return _description; }
+  Json::Value input_schema() const override { return _schema; }
+  tool_annotations annotations() const override { return _annotations; }
+  tool_result call(const Json::Value& arguments) override {
+    return _callback(arguments);
+  }
+
+private:
+  std::string _name;
+  std::string _description;
+  Json::Value _schema;
+  tool_annotations _annotations;
+  callback_type _callback;
+};
+
+class throwing_schema_tool_handler : public tool_handler {
+public:
+  std::string_view name() const override { return "broken_schema"; }
+  std::string_view description() const override { return "Throws on schema."; }
+  Json::Value input_schema() const override {
+    throw std::runtime_error("schema failure");
+  }
+  tool_result call(const Json::Value&) override { return tool_result::ok(""); }
+};
+
+Json::Value make_simple_schema() {
+  Json::Value schema(Json::objectValue);
+  schema["type"] = "object";
+  return schema;
+}
 
 class McpDispatcherTest : public ::testing::Test {
 protected:
@@ -104,14 +156,62 @@ TEST_F(McpDispatcherTest, BatchRequestsSupportMixedNotificationsAndErrors) {
   }
 }
 
-TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
-  const dispatch_result tools_list =
-      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
-  ASSERT_TRUE(tools_list.has_response());
-  EXPECT_EQ(
-      (*tools_list.response)["error"]["code"].asInt(),
-      JSONRPC_METHOD_NOT_FOUND);
+TEST_F(
+    McpDispatcherTest,
+    ToolsListReturnsRegisteredMetadataAndOmitsEmptyAnnotations) {
+  tool_annotations annotations;
+  annotations.read_only_hint = true;
+  annotations.destructive_hint = false;
+  annotations.idempotent_hint = true;
+  annotations.open_world_hint = false;
 
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "echo",
+          "Echoes input text.",
+          make_simple_schema(),
+          annotations,
+          [](const Json::Value&) { return tool_result::ok("ok"); }));
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "plain",
+          "Tool without annotations.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value&) { return tool_result::ok("ok"); }));
+
+  const dispatch_result result =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
+
+  ASSERT_TRUE(result.has_response());
+  const Json::Value& tools = (*result.response)["result"]["tools"];
+  ASSERT_EQ(tools.size(), 2u);
+  EXPECT_EQ(tools[0]["name"].asString(), "echo");
+  EXPECT_EQ(tools[0]["description"].asString(), "Echoes input text.");
+  EXPECT_EQ(tools[0]["inputSchema"]["type"].asString(), "object");
+  ASSERT_TRUE(tools[0].isMember("annotations"));
+  EXPECT_TRUE(tools[0]["annotations"]["readOnlyHint"].asBool());
+  EXPECT_FALSE(tools[0]["annotations"]["destructiveHint"].asBool());
+  EXPECT_TRUE(tools[0]["annotations"]["idempotentHint"].asBool());
+  EXPECT_FALSE(tools[0]["annotations"]["openWorldHint"].asBool());
+
+  EXPECT_EQ(tools[1]["name"].asString(), "plain");
+  EXPECT_FALSE(tools[1].isMember("annotations"));
+}
+
+TEST_F(McpDispatcherTest, ToolsListCatchesHandlerExceptions) {
+  dispatcher.register_tool(std::make_unique<throwing_schema_tool_handler>());
+
+  const dispatch_result result =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":20,"method":"tools/list"})");
+  ASSERT_TRUE(result.has_response());
+  EXPECT_EQ(
+      (*result.response)["error"]["code"].asInt(), JSONRPC_INTERNAL_ERROR);
+  EXPECT_EQ(
+      (*result.response)["error"]["message"].asString(), "schema failure");
+}
+
+TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
   const dispatch_result tools_call = dispatcher.dispatch(
       R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo"}})");
   ASSERT_TRUE(tools_call.has_response());
@@ -194,6 +294,35 @@ TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
       std::invalid_argument);
   EXPECT_THROW(
       mcp_dispatcher(server_info{.name = "server", .version = ""}),
+      std::invalid_argument);
+
+  EXPECT_THROW(dispatcher.register_tool(nullptr), std::invalid_argument);
+
+  EXPECT_THROW(
+      dispatcher.register_tool(
+          std::make_unique<fake_tool_handler>(
+              "",
+              "Missing name.",
+              make_simple_schema(),
+              tool_annotations{},
+              [](const Json::Value&) { return tool_result::ok("ok"); })),
+      std::invalid_argument);
+
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "duplicate_tool",
+          "First.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value&) { return tool_result::ok("ok"); }));
+  EXPECT_THROW(
+      dispatcher.register_tool(
+          std::make_unique<fake_tool_handler>(
+              "duplicate_tool",
+              "Second.",
+              make_simple_schema(),
+              tool_annotations{},
+              [](const Json::Value&) { return tool_result::ok("ok"); })),
       std::invalid_argument);
 }
 

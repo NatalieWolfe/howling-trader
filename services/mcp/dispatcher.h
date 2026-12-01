@@ -1,9 +1,13 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
+#include "services/mcp/tool_handler.h"
 #include "json/value.h"
 
 namespace howling::mcp {
@@ -43,7 +47,11 @@ struct dispatch_result {
 /**
  * @brief Registry and JSON-RPC 2.0 dispatcher for MCP `2025-03-26`.
  *
- * Thread safety: `dispatch()` and `dispatch_request()` are thread-safe.
+ * Thread safety: `register_tool()` is not thread-safe and must complete before
+ * concurrent `dispatch()` or `dispatch_request()` calls begin. Once
+ * registration is complete, `dispatch()` and `dispatch_request()` are
+ * thread-safe provided that all registered `tool_handler` instances are
+ * thread-safe.
  */
 class mcp_dispatcher {
 public:
@@ -62,6 +70,14 @@ public:
   mcp_dispatcher& operator=(mcp_dispatcher&&) = default;
 
   /**
+   * @brief Registers a tool handler by its unique name.
+   *
+   * Throws `std::invalid_argument` if the handler is null, has an empty name,
+   * or duplicates an already-registered tool name.
+   */
+  void register_tool(std::unique_ptr<tool_handler> handler);
+
+  /**
    * @brief Parses and dispatches a raw JSON-RPC 2.0 payload or batch array.
    */
   [[nodiscard]] dispatch_result dispatch(std::string_view raw_json) const;
@@ -74,8 +90,11 @@ public:
 
 private:
   [[nodiscard]] Json::Value _handle_initialize() const;
+  [[nodiscard]] Json::Value _handle_tools_list() const;
 
   server_info _server_info;
+  std::vector<std::unique_ptr<tool_handler>> _tools;
+  std::unordered_map<std::string, tool_handler*> _tool_index;
 };
 
 } // namespace howling::mcp
