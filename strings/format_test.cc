@@ -40,5 +40,11 @@ TEST(EscapeMarkdownV2, Mixed) {
   EXPECT_EQ(escape_markdown_v2(input), expected);
 }
 
+TEST(ToLower, ConvertsAsciiLetters) {
+  EXPECT_EQ(to_lower(""), "");
+  EXPECT_EQ(to_lower("already_lower-123"), "already_lower-123");
+  EXPECT_EQ(to_lower("HTTP://LocalHost:8080"), "http://localhost:8080");
+}
+
 } // namespace
 } // namespace howling

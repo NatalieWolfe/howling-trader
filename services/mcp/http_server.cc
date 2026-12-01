@@ -34,6 +34,14 @@
 #include "boost/beast/http/string_body.hpp"
 #include "boost/beast/http/verb.hpp"
 #include "boost/beast/http/write.hpp"
+#include "boost/system/result.hpp"
+#include "boost/url/host_type.hpp"
+#include "boost/url/ipv4_address.hpp"
+#include "boost/url/ipv6_address.hpp"
+#include "boost/url/parse.hpp"
+#include "boost/url/scheme.hpp"
+#include "boost/url/url_view.hpp"
+#include "strings/format.h"
 
 namespace howling::mcp {
 namespace {
@@ -41,6 +49,7 @@ namespace {
 namespace asio = ::boost::asio;
 namespace beast = ::boost::beast;
 namespace http = ::boost::beast::http;
+namespace urls = ::boost::urls;
 
 using http_response = http::response<http::string_body>;
 using http_request = http::request<http::string_body>;
@@ -66,6 +75,42 @@ http_response make_json_response(
 }
 
 } // namespace
+
+bool is_allowed_loopback_origin(std::string_view origin) {
+  if (origin.empty()) return false;
+
+  const boost::system::result<urls::url_view> parsed = urls::parse_uri(origin);
+  if (!parsed) return false;
+
+  const urls::url_view& url = *parsed;
+  if (!url.has_authority()) return false;
+  if (url.scheme_id() != urls::scheme::http &&
+      url.scheme_id() != urls::scheme::https) {
+    return false;
+  }
+
+  // Reject any userinfo, path, query, or fragment components.
+  if (url.has_userinfo() || !url.encoded_path().empty() || url.has_query() ||
+      url.has_fragment()) {
+    return false;
+  }
+
+  // If a port is specified, require a valid non-zero port number (1-65535).
+  if (url.has_port() && (url.port().empty() || url.port_number() == 0)) {
+    return false;
+  }
+
+  switch (url.host_type()) {
+    case urls::host_type::ipv4:
+      return url.host_ipv4_address() == urls::ipv4_address::loopback();
+    case urls::host_type::ipv6:
+      return url.host_ipv6_address() == urls::ipv6_address::loopback();
+    case urls::host_type::name:
+      return to_lower(url.encoded_host()) == "localhost";
+    default:
+      return false;
+  }
+}
 
 struct mcp_http_server::implementation :
     public std::enable_shared_from_this<mcp_http_server::implementation> {
@@ -201,13 +246,7 @@ private:
     }
 
     if (path == "/mcp") {
-      // TODO: #226 - Add Origin/Accept validation and POST /mcp dispatch in
-      // follow-up PRs.
-      _write_response(make_json_response(
-          http::status::not_implemented,
-          version,
-          keep_alive,
-          R"({"error":"Not implemented"})"));
+      _handle_mcp_request(std::move(request));
       return;
     }
 
@@ -216,6 +255,36 @@ private:
         version,
         keep_alive,
         R"({"error":"Not found"})"));
+  }
+
+  void _handle_mcp_request(http_request request) {
+    const unsigned int version = request.version();
+    const bool keep_alive = request.keep_alive();
+    if (!_has_valid_origin(request)) {
+      _write_response(make_json_response(
+          http::status::forbidden,
+          version,
+          keep_alive,
+          R"({"error":"Forbidden origin"})"));
+      return;
+    }
+
+    // TODO: #226 - Add Accept/verb validation and POST /mcp dispatch in
+    // follow-up PRs.
+    _write_response(make_json_response(
+        http::status::not_implemented,
+        version,
+        keep_alive,
+        R"({"error":"Not implemented"})"));
+  }
+
+  static bool _has_valid_origin(const http_request& request) {
+    auto [origin_begin, origin_end] = request.equal_range(http::field::origin);
+    if (origin_begin == origin_end) return true;
+    auto next_origin = origin_begin;
+    ++next_origin;
+    return next_origin == origin_end &&
+        is_allowed_loopback_origin(origin_begin->value());
   }
 
   void _handle_status_request(const http_request& request) {

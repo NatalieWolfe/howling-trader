@@ -1,11 +1,21 @@
 #include "strings/format.h"
 
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <string>
 #include <string_view>
 
 namespace howling {
+
+std::string to_lower(std::string_view text) {
+  std::string output;
+  output.reserve(text.size());
+  for (unsigned char character : text) {
+    output.push_back(static_cast<char>(std::tolower(character)));
+  }
+  return output;
+}
 
 std::string to_string(std::chrono::system_clock::time_point time) {
   return std::format("{:%F %T}", time);

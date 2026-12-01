@@ -32,9 +32,11 @@ cc_library(
     hdrs = ["http_server.h"],
     deps = [
         ":dispatcher",
+        "//strings:format",
         "@abseil-cpp//absl/log",
         "@boost.asio",
         "@boost.beast",
+        "@boost.url",
     ],
 )
 
