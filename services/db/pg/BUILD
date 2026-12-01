@@ -21,6 +21,27 @@ cc_test(
 )
 
 cc_library(
+    name = "param_binder",
+    srcs = ["param_binder.cc"],
+    hdrs = ["param_binder.h"],
+    deps = [
+        ":types",
+        "@postgres//:libpq",
+    ],
+)
+
+cc_test(
+    name = "param_binder_test",
+    size = "small",
+    srcs = ["param_binder_test.cc"],
+    deps = [
+        ":param_binder",
+        ":types",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "types",
     srcs = ["types.cc"],
     hdrs = ["types.h"],
