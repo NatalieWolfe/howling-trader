@@ -139,3 +139,31 @@ cc_test(
         "@jsoncpp",
     ],
 )
+
+cc_library(
+    name = "trading_summary_handler",
+    srcs = ["trading_summary_handler.cc"],
+    hdrs = ["trading_summary_handler.h"],
+    deps = [
+        ":validation",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:json",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "trading_summary_handler_test",
+    srcs = ["trading_summary_handler_test.cc"],
+    deps = [
+        ":trading_summary_handler",
+        "//data:stock_cc_proto",
+        "//services/db/reader:mock_reader_db",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
