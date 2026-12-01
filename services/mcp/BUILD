@@ -85,6 +85,7 @@ cc_library(
 cc_library(
     name = "resource_handler",
     hdrs = ["resource_handler.h"],
+    visibility = ["//services/reader_mcp:__subpackages__"],
 )
 
 cc_library(
