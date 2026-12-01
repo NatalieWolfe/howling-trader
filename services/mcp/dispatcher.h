@@ -96,10 +96,14 @@ public:
   dispatch_request(const Json::Value& request) const;
 
 private:
-  [[nodiscard]] dispatch_result
-  _dispatch_method(const Json::Value& id, std::string_view method) const;
+  [[nodiscard]] dispatch_result _dispatch_method(
+      const Json::Value& id,
+      std::string_view method,
+      const Json::Value& params) const;
   [[nodiscard]] Json::Value _handle_initialize() const;
   [[nodiscard]] Json::Value _handle_tools_list() const;
+  [[nodiscard]] Json::Value
+  _handle_tools_call(const Json::Value& id, const Json::Value& params) const;
 
   server_info _server_info;
   std::vector<std::unique_ptr<tool_handler>> _tools;
