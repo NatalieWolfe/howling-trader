@@ -148,4 +148,15 @@ void validate_pagination(int32_t limit, int32_t offset);
  */
 [[nodiscard]] built_query build_trading_summary_sql(const summary_query& query);
 
+/**
+ * @brief Returns SQL for per-symbol timestamp bounds and exact trade counts
+ * using LATERAL index lookups.
+ */
+[[nodiscard]] std::string_view symbols_coverage_sql();
+
+/**
+ * @brief Returns SQL for approximate table row counts from pg_class.reltuples.
+ */
+[[nodiscard]] std::string_view table_estimates_sql();
+
 } // namespace howling::reader_internal

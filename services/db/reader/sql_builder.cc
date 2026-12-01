@@ -321,4 +321,60 @@ built_query build_trading_summary_sql(const summary_query& query) {
   return builder.finish();
 }
 
+std::string_view symbols_coverage_sql() {
+  return R"sql(
+    SELECT
+      enum_symbols.id,
+      enum_symbols.name::TEXT,
+      first_candle.opened_at,
+      last_candle.opened_at,
+      first_market.emitted_at,
+      last_market.emitted_at,
+      first_trade.executed_at,
+      last_trade.executed_at,
+      COALESCE(trade_counts.trade_count, 0)::BIGINT
+    FROM enum_symbols
+    LEFT JOIN LATERAL (
+      SELECT opened_at FROM candles
+      WHERE symbol = enum_symbols.id ORDER BY opened_at ASC LIMIT 1
+    ) first_candle ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT opened_at FROM candles
+      WHERE symbol = enum_symbols.id ORDER BY opened_at DESC LIMIT 1
+    ) last_candle ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT emitted_at FROM market
+      WHERE symbol = enum_symbols.id ORDER BY emitted_at ASC LIMIT 1
+    ) first_market ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT emitted_at FROM market
+      WHERE symbol = enum_symbols.id ORDER BY emitted_at DESC LIMIT 1
+    ) last_market ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT executed_at FROM trades
+      WHERE symbol = enum_symbols.id ORDER BY executed_at ASC LIMIT 1
+    ) first_trade ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT executed_at FROM trades
+      WHERE symbol = enum_symbols.id ORDER BY executed_at DESC LIMIT 1
+    ) last_trade ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*)::BIGINT AS trade_count
+      FROM trades
+      WHERE symbol = enum_symbols.id
+    ) trade_counts ON TRUE
+    ORDER BY enum_symbols.id ASC)sql";
+}
+
+std::string_view table_estimates_sql() {
+  return R"sql(
+    SELECT
+      relname::TEXT,
+      GREATEST(reltuples, 0)::BIGINT
+    FROM pg_class
+    WHERE relname IN ('candles', 'market', 'trades')
+      AND relnamespace = 'public'::regnamespace
+    ORDER BY relname ASC)sql";
+}
+
 } // namespace howling::reader_internal

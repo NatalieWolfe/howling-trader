@@ -481,5 +481,11 @@ TEST(ReaderSqlBuilderTest, BuildsTradingSummaryWithNoAndPartialFilters) {
       BASE_TIME);
 }
 
+TEST(ReaderSqlBuilderTest, SymbolsMetadataQueriesUseLateralAndReltuples) {
+  EXPECT_THAT(reader_internal::symbols_coverage_sql(), HasSubstr("LATERAL"));
+  EXPECT_THAT(reader_internal::table_estimates_sql(), HasSubstr("pg_class"));
+  EXPECT_THAT(reader_internal::table_estimates_sql(), HasSubstr("reltuples"));
+}
+
 } // namespace
 } // namespace howling
