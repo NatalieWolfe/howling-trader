@@ -211,14 +211,118 @@ TEST_F(McpDispatcherTest, ToolsListCatchesHandlerExceptions) {
       (*result.response)["error"]["message"].asString(), "schema failure");
 }
 
-TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
-  const dispatch_result tools_call = dispatcher.dispatch(
-      R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo"}})");
-  ASSERT_TRUE(tools_call.has_response());
-  EXPECT_EQ(
-      (*tools_call.response)["error"]["code"].asInt(),
-      JSONRPC_METHOD_NOT_FOUND);
+TEST_F(McpDispatcherTest, ToolsCallReturnsSuccessContent) {
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "greet",
+          "Greets a caller.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value& arguments) {
+            return tool_result::ok("Hello, " + arguments["name"].asString());
+          }));
 
+  const dispatch_result result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"greet","arguments":{"name":"wolf"}}})");
+
+  ASSERT_TRUE(result.has_response());
+  const Json::Value& payload = (*result.response)["result"];
+  EXPECT_FALSE(payload["isError"].asBool());
+  ASSERT_EQ(payload["content"].size(), 1u);
+  EXPECT_EQ(payload["content"][0]["type"].asString(), "text");
+  EXPECT_EQ(payload["content"][0]["text"].asString(), "Hello, wolf");
+}
+
+TEST_F(McpDispatcherTest, ToolsCallReturnsIsErrorOnErrorResultAndExceptions) {
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "returns_error",
+          "Returns error result.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value&) { return tool_result::error("bad input"); }));
+
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "throws_tool_error",
+          "Throws tool_error.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value&) -> tool_result {
+            throw tool_error("symbol not found");
+          }));
+
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "throws_invalid_argument",
+          "Throws invalid_argument.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value&) -> tool_result {
+            throw std::invalid_argument("limit must be positive");
+          }));
+
+  const dispatch_result error_result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"returns_error"}})");
+  ASSERT_TRUE(error_result.has_response());
+  EXPECT_TRUE((*error_result.response)["result"]["isError"].asBool());
+  EXPECT_EQ(
+      (*error_result.response)["result"]["content"][0]["text"].asString(),
+      "bad input");
+
+  const dispatch_result tool_error_result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"throws_tool_error"}})");
+  ASSERT_TRUE(tool_error_result.has_response());
+  EXPECT_TRUE((*tool_error_result.response)["result"]["isError"].asBool());
+  EXPECT_EQ(
+      (*tool_error_result.response)["result"]["content"][0]["text"].asString(),
+      "symbol not found");
+
+  const dispatch_result invalid_argument_result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"throws_invalid_argument"}})");
+  ASSERT_TRUE(invalid_argument_result.has_response());
+  EXPECT_TRUE(
+      (*invalid_argument_result.response)["result"]["isError"].asBool());
+  EXPECT_EQ(
+      (*invalid_argument_result.response)["result"]["content"][0]["text"]
+          .asString(),
+      "limit must be positive");
+}
+
+TEST_F(McpDispatcherTest, ToolsCallUnknownToolReturnsInvalidParams) {
+  const dispatch_result result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"missing"}})");
+
+  ASSERT_TRUE(result.has_response());
+  EXPECT_EQ(
+      (*result.response)["error"]["code"].asInt(), JSONRPC_INVALID_PARAMS);
+}
+
+TEST_F(McpDispatcherTest, ToolsCallInvalidParamsReturnsInvalidParams) {
+  dispatcher.register_tool(
+      std::make_unique<fake_tool_handler>(
+          "echo",
+          "Echoes input.",
+          make_simple_schema(),
+          tool_annotations{},
+          [](const Json::Value&) { return tool_result::ok("ok"); }));
+
+  const dispatch_result missing_name = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{}})");
+  ASSERT_TRUE(missing_name.has_response());
+  EXPECT_EQ(
+      (*missing_name.response)["error"]["code"].asInt(),
+      JSONRPC_INVALID_PARAMS);
+
+  const dispatch_result invalid_arguments = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":[1,2,3]}})");
+  ASSERT_TRUE(invalid_arguments.has_response());
+  EXPECT_EQ(
+      (*invalid_arguments.response)["error"]["code"].asInt(),
+      JSONRPC_INVALID_PARAMS);
+}
+
+TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
   const dispatch_result resources_list = dispatcher.dispatch(
       R"({"jsonrpc":"2.0","id":3,"method":"resources/list"})");
   ASSERT_TRUE(resources_list.has_response());
