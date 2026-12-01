@@ -33,6 +33,7 @@ cc_library(
     deps = [
         ":dispatcher",
         "//strings:format",
+        "//strings:trim",
         "@abseil-cpp//absl/log",
         "@boost.asio",
         "@boost.beast",

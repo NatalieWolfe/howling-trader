@@ -1,6 +1,7 @@
 #include "services/mcp/http_server.h"
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <format>
@@ -10,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -42,6 +44,7 @@
 #include "boost/url/scheme.hpp"
 #include "boost/url/url_view.hpp"
 #include "strings/format.h"
+#include "strings/trim.h"
 
 namespace howling::mcp {
 namespace {
@@ -53,6 +56,106 @@ namespace urls = ::boost::urls;
 
 using http_response = http::response<http::string_body>;
 using http_request = http::request<http::string_body>;
+
+// Parses an HTTP quality factor (`qvalue`) in [0.0, 1.0] (e.g., "0.9", "1",
+// "0.000") per RFC 9110 §12.4.2. Returns `std::nullopt` for malformed values.
+std::optional<double> parse_quality_value(std::string_view value) {
+  value = trim(value);
+  if (value.empty() || (value.front() != '0' && value.front() != '1')) {
+    return std::nullopt;
+  }
+
+  double parsed = 0.0;
+  const char* const end = value.data() + value.size();
+  const std::from_chars_result result =
+      std::from_chars(value.data(), end, parsed, std::chars_format::fixed);
+  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+  if (parsed < 0.0 || parsed > 1.0) return std::nullopt;
+  return parsed;
+}
+
+// Extracts the `q` parameter from the semicolon-delimited parameter list after
+// a media range, e.g. "charset=utf-8; q=0.8" -> 0.8 (defaults to 1.0 when
+// omitted; returns `std::nullopt` when `q` is malformed).
+std::optional<double> extract_quality_factor(std::string_view parameters) {
+  std::size_t position = 0;
+  while (position <= parameters.size()) {
+    const std::size_t semicolon = parameters.find(';', position);
+    const std::string_view parameter = semicolon == std::string_view::npos
+        ? parameters.substr(position)
+        : parameters.substr(position, semicolon - position);
+
+    const std::size_t equals = parameter.find('=');
+    if (equals != std::string_view::npos) {
+      const std::string key = to_lower(trim(parameter.substr(0, equals)));
+      if (key == "q") {
+        return parse_quality_value(parameter.substr(equals + 1));
+      }
+    }
+
+    if (semicolon == std::string_view::npos) break;
+    position = semicolon + 1;
+  }
+  return 1.0;
+}
+
+// Evaluates all `Accept` headers according to RFC 9110 §12.5.1
+// (https://www.ietf.org/ietf-ftp/rfc/rfc9110.pdf#name-accept) for
+// `application/json`, e.g. "text/html;q=0.5, application/json;q=0.9" or
+// "application/json;q=0, */*;q=1".
+bool accepts_json_response(const http_request& request) {
+  auto [accept_begin, accept_end] = request.equal_range(http::field::accept);
+  bool specifies_accept_media_type = false;
+  std::optional<double> exact_quality;
+  std::optional<double> type_wildcard_quality;
+  std::optional<double> any_wildcard_quality;
+
+  for (auto itr = accept_begin; itr != accept_end; ++itr) {
+    const std::string_view header_value = trim(itr->value());
+    if (header_value.empty()) continue;
+    specifies_accept_media_type = true;
+
+    // Parse comma-separated media ranges such as
+    // "text/html;q=0.5, application/json;q=0.9".
+    std::size_t position = 0;
+    while (position <= header_value.size()) {
+      const std::size_t comma = header_value.find(',', position);
+      const std::string_view part = comma == std::string_view::npos
+          ? header_value.substr(position)
+          : header_value.substr(position, comma - position);
+
+      const std::size_t semicolon = part.find(';');
+      const std::string media_range = to_lower(trim(
+          semicolon == std::string_view::npos ? part
+                                              : part.substr(0, semicolon)));
+      const std::optional<double> quality = semicolon == std::string_view::npos
+          ? std::optional<double>(1.0)
+          : extract_quality_factor(part.substr(semicolon + 1));
+
+      if (!quality) {
+        LOG(WARNING) << "Ignoring Accept media range with malformed quality "
+                        "value: "
+                     << trim(part);
+      } else if (media_range == "application/json") {
+        if (exact_quality < *quality) exact_quality = *quality;
+      } else if (media_range == "application/*") {
+        if (type_wildcard_quality < *quality) type_wildcard_quality = *quality;
+      } else if (media_range == "*/*") {
+        if (any_wildcard_quality < *quality) any_wildcard_quality = *quality;
+      }
+
+      if (comma == std::string_view::npos) break;
+      position = comma + 1;
+    }
+  }
+
+  if (!specifies_accept_media_type) return true;
+  // Honor RFC 9110 media-range specificity: an explicit `application/json;q=0`
+  // overrides a broader wildcard such as `*/*;q=1`.
+  if (exact_quality) return *exact_quality > 0.0;
+  if (type_wildcard_quality) return *type_wildcard_quality > 0.0;
+  return any_wildcard_quality > 0.0;
+}
 
 std::string_view extract_request_path(std::string_view target) {
   const std::size_t query_position = target.find('?');
@@ -260,6 +363,20 @@ private:
   void _handle_mcp_request(http_request request) {
     const unsigned int version = request.version();
     const bool keep_alive = request.keep_alive();
+
+    // GET (SSE stream) and DELETE (session teardown) intentionally return 405
+    // on this stateless MCP server.
+    if (request.method() != http::verb::post) {
+      http_response response = make_json_response(
+          http::status::method_not_allowed,
+          version,
+          keep_alive,
+          R"({"error":"Method not allowed"})");
+      response.set(http::field::allow, "POST");
+      _write_response(std::move(response));
+      return;
+    }
+
     if (!_has_valid_origin(request)) {
       _write_response(make_json_response(
           http::status::forbidden,
@@ -269,8 +386,17 @@ private:
       return;
     }
 
-    // TODO: #226 - Add Accept/verb validation and POST /mcp dispatch in
-    // follow-up PRs.
+    if (!accepts_json_response(request)) {
+      _write_response(make_json_response(
+          http::status::not_acceptable,
+          version,
+          keep_alive,
+          R"({"error":"Not acceptable"})"));
+      return;
+    }
+
+    // TODO: #226 - Wire POST /mcp dispatch onto the worker thread pool in the
+    // next PR.
     _write_response(make_json_response(
         http::status::not_implemented,
         version,
