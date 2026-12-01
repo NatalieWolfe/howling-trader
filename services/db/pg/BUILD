@@ -15,3 +15,23 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_library(
+    name = "connection",
+    srcs = ["connection.cc"],
+    hdrs = ["connection.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@abseil-cpp//absl/log",
+        "@postgres//:libpq",
+    ],
+)
+
+cc_test(
+    name = "connection_test",
+    srcs = ["connection_test.cc"],
+    deps = [
+        ":connection",
+        "@googletest//:gtest_main",
+    ],
+)
