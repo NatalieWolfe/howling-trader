@@ -237,8 +237,9 @@ dispatch_result mcp_dispatcher::_dispatch_method(
       return dispatch_result{
           .response = make_result_response(id, _handle_resources_list())};
     }
-    // TODO: #226 - Dispatch resources/read to registered handlers in the next
-    // PR.
+    if (method == "resources/read") {
+      return dispatch_result{.response = _handle_resources_read(id, params)};
+    }
   } catch (const std::exception& error) {
     return dispatch_result{
         .response =
@@ -339,6 +340,46 @@ Json::Value mcp_dispatcher::_handle_resources_list() const {
   Json::Value result(Json::objectValue);
   result["resources"] = std::move(resources);
   return result;
+}
+
+Json::Value mcp_dispatcher::_handle_resources_read(
+    const Json::Value& id, const Json::Value& params) const {
+  if (!params.isMember("uri") || !params["uri"].isString()) {
+    return make_error_response(
+        id, JSONRPC_INVALID_PARAMS, "Missing or invalid resource 'uri'.");
+  }
+
+  const std::string resource_uri = params["uri"].asString();
+  auto itr = _resource_index.find(resource_uri);
+  if (itr == _resource_index.end()) {
+    Json::Value data(Json::objectValue);
+    data["uri"] = resource_uri;
+    return make_error_response(
+        id,
+        MCP_RESOURCE_NOT_FOUND,
+        "Resource not found: " + resource_uri,
+        std::move(data));
+  }
+
+  try {
+    const std::string text = itr->second->read();
+    Json::Value item(Json::objectValue);
+    item["uri"] = std::string(itr->second->uri());
+    item["mimeType"] = std::string(itr->second->mime_type());
+    item["text"] = text;
+
+    Json::Value contents(Json::arrayValue);
+    contents.append(std::move(item));
+
+    Json::Value result(Json::objectValue);
+    result["contents"] = std::move(contents);
+    return make_result_response(id, std::move(result));
+  } catch (const std::exception& error) {
+    return make_error_response(id, JSONRPC_INTERNAL_ERROR, error.what());
+  } catch (...) {
+    return make_error_response(
+        id, JSONRPC_INTERNAL_ERROR, "Unknown resource error.");
+  }
 }
 
 } // namespace howling::mcp
