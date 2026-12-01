@@ -91,4 +91,10 @@ void append_time_range_and_pagination(
  */
 [[nodiscard]] built_query build_trades_sql(const trade_query& query);
 
+/**
+ * @brief Builds parameterized SQL and bound parameters for per-symbol trading
+ * and candle summaries.
+ */
+[[nodiscard]] built_query build_trading_summary_sql(const summary_query& query);
+
 } // namespace howling::reader_internal
