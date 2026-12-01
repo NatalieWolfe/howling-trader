@@ -1,0 +1,356 @@
+#include "services/mcp/http_server.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "absl/log/log.h"
+#include "boost/asio/dispatch.hpp"
+#include "boost/asio/io_context.hpp"
+#include "boost/asio/ip/address.hpp"
+#include "boost/asio/ip/tcp.hpp"
+#include "boost/asio/post.hpp"
+#include "boost/asio/strand.hpp"
+#include "boost/asio/thread_pool.hpp"
+#include "boost/beast/core/error.hpp"
+#include "boost/beast/core/flat_buffer.hpp"
+#include "boost/beast/core/tcp_stream.hpp"
+#include "boost/beast/http/error.hpp"
+#include "boost/beast/http/field.hpp"
+#include "boost/beast/http/message.hpp"
+#include "boost/beast/http/parser.hpp"
+#include "boost/beast/http/read.hpp"
+#include "boost/beast/http/status.hpp"
+#include "boost/beast/http/string_body.hpp"
+#include "boost/beast/http/write.hpp"
+
+namespace howling::mcp {
+namespace {
+
+namespace asio = ::boost::asio;
+namespace beast = ::boost::beast;
+namespace http = ::boost::beast::http;
+
+using http_response = http::response<http::string_body>;
+using http_request = http::request<http::string_body>;
+
+http_response make_json_response(
+    http::status status,
+    unsigned int version,
+    bool keep_alive,
+    std::string body) {
+  http_response response{status, version};
+  response.keep_alive(keep_alive);
+  response.set(http::field::content_type, "application/json");
+  response.body() = std::move(body);
+  response.prepare_payload();
+  return response;
+}
+
+} // namespace
+
+struct mcp_http_server::implementation :
+    public std::enable_shared_from_this<mcp_http_server::implementation> {
+  class http_session;
+
+  asio::io_context& io_context;
+  asio::ip::tcp::acceptor acceptor;
+  const mcp_dispatcher& dispatcher;
+  asio::thread_pool worker_pool;
+  std::size_t max_body_bytes;
+  std::chrono::seconds request_timeout;
+  unsigned short bound_port;
+  std::atomic<bool> started{false};
+  std::mutex state_mutex;
+  bool stopped = false;
+  std::unordered_map<http_session*, std::weak_ptr<http_session>>
+      active_sessions;
+  std::once_flag join_once;
+
+  implementation(
+      asio::io_context& io_context,
+      const mcp_dispatcher& dispatcher,
+      const http_server_options& options)
+      : io_context(io_context), acceptor(asio::make_strand(io_context)),
+        dispatcher(dispatcher), worker_pool(options.worker_threads),
+        max_body_bytes(options.max_body_bytes),
+        request_timeout(options.request_timeout), bound_port(0) {
+    const asio::ip::address address =
+        asio::ip::make_address(options.bind_address);
+    const asio::ip::tcp::endpoint endpoint(address, options.port);
+
+    acceptor.open(endpoint.protocol());
+    acceptor.set_option(asio::socket_base::reuse_address(true));
+    acceptor.bind(endpoint);
+    acceptor.listen(asio::socket_base::max_listen_connections);
+    bound_port = acceptor.local_endpoint().port();
+  }
+
+  bool is_stopped() {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    return stopped;
+  }
+
+  void unregister_session(http_session* session) {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    active_sessions.erase(session);
+  }
+
+  void do_accept();
+  void stop();
+};
+
+class mcp_http_server::implementation::http_session :
+    public std::enable_shared_from_this<http_session> {
+public:
+  http_session(
+      asio::ip::tcp::socket socket,
+      std::shared_ptr<mcp_http_server::implementation> server)
+      : _stream(std::move(socket)), _server(std::move(server)) {}
+
+  ~http_session() { _server->unregister_session(this); }
+
+  void start() {
+    std::shared_ptr<http_session> self = shared_from_this();
+    asio::dispatch(_stream.get_executor(), [self]() { self->_read_request(); });
+  }
+
+  void close() {
+    std::shared_ptr<http_session> self = shared_from_this();
+    asio::post(_stream.get_executor(), [self]() { self->_force_close(); });
+  }
+
+private:
+  void _read_request() {
+    if (_closed) return;
+
+    _parser.emplace();
+    _parser->body_limit(_server->max_body_bytes);
+    _stream.expires_after(_server->request_timeout);
+
+    std::shared_ptr<http_session> self = shared_from_this();
+    http::async_read(
+        _stream,
+        _buffer,
+        *_parser,
+        [self](beast::error_code error_code, std::size_t) {
+          self->_on_read(error_code);
+        });
+  }
+
+  void _on_read(beast::error_code error_code) {
+    if (_closed) return;
+
+    if (error_code == http::error::end_of_stream) {
+      _close_gracefully();
+      return;
+    }
+    if (error_code == http::error::body_limit) {
+      _write_response(make_json_response(
+          http::status::payload_too_large,
+          11,
+          false,
+          R"({"error":"Request body too large"})"));
+      return;
+    }
+    if (error_code) {
+      if (error_code != asio::error::operation_aborted &&
+          error_code != beast::error::timeout &&
+          error_code != asio::error::connection_reset) {
+        LOG(WARNING) << "MCP HTTP read error: " << error_code.message();
+      }
+      _force_close();
+      return;
+    }
+
+    http_request request = _parser->release();
+    _handle_request(std::move(request));
+  }
+
+  void _handle_request(http_request request) {
+    _write_response(make_json_response(
+        http::status::not_implemented,
+        request.version(),
+        request.keep_alive(),
+        R"({"error":"Not implemented"})"));
+  }
+
+  void _write_response(http_response response) {
+    if (_closed) return;
+
+    _response = std::move(response);
+    _stream.expires_after(_server->request_timeout);
+
+    std::shared_ptr<http_session> self = shared_from_this();
+    const bool keep_alive = _response.keep_alive();
+    http::async_write(
+        _stream,
+        _response,
+        [self, keep_alive](beast::error_code error_code, std::size_t) {
+          self->_on_write(error_code, keep_alive);
+        });
+  }
+
+  void _on_write(beast::error_code error_code, bool keep_alive) {
+    if (_closed) return;
+
+    if (error_code) {
+      if (error_code != asio::error::operation_aborted &&
+          error_code != beast::error::timeout &&
+          error_code != asio::error::broken_pipe &&
+          error_code != asio::error::connection_reset) {
+        LOG(WARNING) << "MCP HTTP write error: " << error_code.message();
+      }
+      _force_close();
+      return;
+    }
+
+    if (!keep_alive) {
+      _close_gracefully();
+      return;
+    }
+
+    _read_request();
+  }
+
+  void _close_gracefully() {
+    if (_closed) return;
+    _closed = true;
+    beast::error_code ignore_error;
+    _stream.socket().shutdown(
+        asio::ip::tcp::socket::shutdown_send, ignore_error);
+    _stream.close();
+  }
+
+  void _force_close() {
+    if (_closed) return;
+    _closed = true;
+    beast::error_code ignore_error;
+    _stream.socket().shutdown(
+        asio::ip::tcp::socket::shutdown_both, ignore_error);
+    _stream.close();
+  }
+
+  beast::tcp_stream _stream;
+  std::shared_ptr<mcp_http_server::implementation> _server;
+  beast::flat_buffer _buffer;
+  std::optional<http::request_parser<http::string_body>> _parser;
+  http_response _response;
+  bool _closed = false;
+};
+
+void mcp_http_server::implementation::do_accept() {
+  if (is_stopped() || !acceptor.is_open()) return;
+
+  std::shared_ptr<implementation> self = shared_from_this();
+  acceptor.async_accept(
+      asio::make_strand(io_context),
+      [self](beast::error_code error_code, asio::ip::tcp::socket socket) {
+        if (error_code == asio::error::operation_aborted ||
+            !self->acceptor.is_open()) {
+          return;
+        }
+
+        if (!error_code) {
+          auto new_session =
+              std::make_shared<http_session>(std::move(socket), self);
+          bool registered = false;
+          {
+            std::lock_guard<std::mutex> lock(self->state_mutex);
+            if (!self->stopped) {
+              self->active_sessions.emplace(new_session.get(), new_session);
+              registered = true;
+            }
+          }
+          if (!registered) return;
+          new_session->start();
+        } else {
+          LOG(WARNING) << "MCP HTTP accept error: " << error_code.message();
+        }
+
+        if (!self->is_stopped() && self->acceptor.is_open()) self->do_accept();
+      });
+}
+
+void mcp_http_server::implementation::stop() {
+  std::vector<std::shared_ptr<http_session>> sessions_to_close;
+  bool initiate_shutdown = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (!stopped) {
+      stopped = true;
+      initiate_shutdown = true;
+      sessions_to_close.reserve(active_sessions.size());
+      for (const auto& [raw_session, weak_session] : active_sessions) {
+        if (std::shared_ptr<http_session> active_session =
+                weak_session.lock()) {
+          sessions_to_close.push_back(std::move(active_session));
+        }
+      }
+      active_sessions.clear();
+    }
+  }
+
+  if (initiate_shutdown) {
+    std::shared_ptr<implementation> self = shared_from_this();
+    asio::post(acceptor.get_executor(), [self]() {
+      beast::error_code ignore_error;
+      self->acceptor.close(ignore_error);
+    });
+    for (const std::shared_ptr<http_session>& active_session :
+         sessions_to_close) {
+      active_session->close();
+    }
+  }
+
+  // Block all concurrent callers until every worker thread has finished.
+  std::call_once(join_once, [this]() { worker_pool.join(); });
+}
+
+mcp_http_server::mcp_http_server(
+    asio::io_context& io_context,
+    const mcp_dispatcher& dispatcher,
+    http_server_options options) {
+  if (options.worker_threads == 0) {
+    throw std::invalid_argument("Worker thread count must be positive.");
+  }
+  if (options.max_body_bytes == 0) {
+    throw std::invalid_argument("Max body bytes must be positive.");
+  }
+  if (options.request_timeout <= std::chrono::seconds::zero()) {
+    throw std::invalid_argument("Request timeout must be positive.");
+  }
+  _implementation =
+      std::make_shared<implementation>(io_context, dispatcher, options);
+}
+
+mcp_http_server::~mcp_http_server() {
+  stop();
+}
+
+void mcp_http_server::start() {
+  if (_implementation->started.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  std::shared_ptr<implementation> self = _implementation;
+  asio::dispatch(
+      self->acceptor.get_executor(), [self]() { self->do_accept(); });
+}
+
+void mcp_http_server::stop() {
+  _implementation->stop();
+}
+
+unsigned short mcp_http_server::bound_port() const {
+  return _implementation->bound_port;
+}
+
+} // namespace howling::mcp
