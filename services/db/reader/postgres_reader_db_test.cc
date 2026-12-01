@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "absl/flags/flag.h"
 #include "absl/flags/parse.h"
@@ -406,9 +407,154 @@ TEST_F(PostgresReaderDbTest, ReadsTradesWithFiltersAndPagination) {
   EXPECT_TRUE(dry_run_sells.rows[0].dry_run);
 }
 
+TEST_F(
+    PostgresReaderDbTest,
+    ReadsTradingSummaryIncludingCandleOnlyAndTradeOnlySymbols) {
+  // NVDA: both candles and trades.
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{60}, 95.0, 100.0, 102.0, 94.0, 1000))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(
+              BASE_TIME + seconds{120}, 100.0, 115.0, 120.0, 99.0, 1500))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(
+              BASE_TIME + seconds{180}, 115.0, 112.0, 118.0, 110.0, 500))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{70},
+          trading::BUY,
+          100.0,
+          10,
+          0.8,
+          false))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{130},
+          trading::SELL,
+          120.0,
+          5,
+          0.6,
+          true))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{190},
+          trading::HOLD,
+          110.0,
+          0,
+          0.4,
+          false))
+      .get();
+
+  // AAPL: candles only, zero trades.
+  _writer
+      ->save(
+          stock::AAPL,
+          make_candle(BASE_TIME + seconds{60}, 200.0, 205.0, 206.0, 198.0, 400))
+      .get();
+  _writer
+      ->save(
+          stock::AAPL,
+          make_candle(
+              BASE_TIME + seconds{120}, 205.0, 210.0, 212.0, 204.0, 600))
+      .get();
+
+  // MU: trades only, zero candles.
+  _writer
+      ->save_trade(make_trade(
+          stock::MU,
+          BASE_TIME + seconds{90},
+          trading::BUY,
+          50.0,
+          20,
+          0.9,
+          false))
+      .get();
+
+  std::vector<trading_summary_row> summary =
+      _reader->read_trading_summary(summary_query{});
+  ASSERT_EQ(summary.size(), 3u);
+
+  // NVDA (id 1)
+  const trading_summary_row& nvda = summary[0];
+  EXPECT_EQ(nvda.symbol, stock::NVDA);
+  EXPECT_EQ(nvda.total_trades, 3);
+  EXPECT_EQ(nvda.buy_count, 1);
+  EXPECT_EQ(nvda.sell_count, 1);
+  EXPECT_EQ(nvda.hold_count, 1);
+  EXPECT_EQ(nvda.buy_quantity, 10);
+  EXPECT_EQ(nvda.sell_quantity, 5);
+  EXPECT_DOUBLE_EQ(nvda.buy_notional, 1000.0);
+  EXPECT_DOUBLE_EQ(nvda.sell_notional, 600.0);
+  EXPECT_EQ(nvda.dry_run_count, 1);
+  EXPECT_EQ(nvda.live_count, 2);
+  ASSERT_TRUE(nvda.avg_confidence.has_value());
+  EXPECT_NEAR(*nvda.avg_confidence, 0.6, 1e-9);
+  EXPECT_EQ(nvda.first_trade_at, BASE_TIME + seconds{70});
+  EXPECT_EQ(nvda.last_trade_at, BASE_TIME + seconds{190});
+  EXPECT_EQ(nvda.candle_count, 3);
+  EXPECT_EQ(nvda.open, 95.0);
+  EXPECT_EQ(nvda.close, 112.0);
+  EXPECT_EQ(nvda.high, 120.0);
+  EXPECT_EQ(nvda.low, 94.0);
+  EXPECT_EQ(nvda.total_volume, 3000);
+
+  // AAPL (id 2): candles with zero trades must still appear.
+  const trading_summary_row& aapl = summary[1];
+  EXPECT_EQ(aapl.symbol, stock::AAPL);
+  EXPECT_EQ(aapl.total_trades, 0);
+  EXPECT_DOUBLE_EQ(aapl.buy_notional, 0.0);
+  EXPECT_DOUBLE_EQ(aapl.sell_notional, 0.0);
+  EXPECT_FALSE(aapl.avg_confidence.has_value());
+  EXPECT_FALSE(aapl.first_trade_at.has_value());
+  EXPECT_FALSE(aapl.last_trade_at.has_value());
+  EXPECT_EQ(aapl.candle_count, 2);
+  EXPECT_EQ(aapl.open, 200.0);
+  EXPECT_EQ(aapl.close, 210.0);
+  EXPECT_EQ(aapl.high, 212.0);
+  EXPECT_EQ(aapl.low, 198.0);
+  EXPECT_EQ(aapl.total_volume, 1000);
+
+  // MU (id 3): trades with zero candles.
+  const trading_summary_row& mu = summary[2];
+  EXPECT_EQ(mu.symbol, stock::MU);
+  EXPECT_EQ(mu.total_trades, 1);
+  EXPECT_DOUBLE_EQ(mu.buy_notional, 1000.0);
+  EXPECT_EQ(mu.candle_count, 0);
+  EXPECT_FALSE(mu.open.has_value());
+  EXPECT_FALSE(mu.close.has_value());
+  EXPECT_FALSE(mu.high.has_value());
+  EXPECT_FALSE(mu.low.has_value());
+  EXPECT_EQ(mu.total_volume, 0);
+
+  // Time-bounded summary verifies LATERAL first/last open/close respect bounds.
+  std::vector<trading_summary_row> windowed = _reader->read_trading_summary(
+      summary_query{
+          .symbol = stock::NVDA,
+          .start_time = BASE_TIME + seconds{100},
+          .end_time = BASE_TIME + seconds{150}});
+  ASSERT_EQ(windowed.size(), 1u);
+  EXPECT_EQ(windowed[0].candle_count, 1);
+  EXPECT_EQ(windowed[0].open, 100.0);
+  EXPECT_EQ(windowed[0].close, 115.0);
+  EXPECT_EQ(windowed[0].total_trades, 1);
+  EXPECT_EQ(windowed[0].sell_count, 1);
+}
+
 TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW(
-      (void)_reader->read_trading_summary(summary_query{}), std::logic_error);
   EXPECT_THROW((void)_reader->read_symbols_metadata(), std::logic_error);
   EXPECT_THROW((void)_reader->read_actions_metadata(), std::logic_error);
   EXPECT_THROW((void)_reader->read_schema_metadata(), std::logic_error);

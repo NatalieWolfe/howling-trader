@@ -150,8 +150,41 @@ trade_page postgres_reader_db::read_trades(const trade_query& query) {
 }
 
 std::vector<trading_summary_row>
-postgres_reader_db::read_trading_summary(const summary_query& /*query*/) {
-  throw std::logic_error("Not implemented.");
+postgres_reader_db::read_trading_summary(const summary_query& query) {
+  reader_internal::built_query built =
+      reader_internal::build_trading_summary_sql(query);
+  pg::query pg_query{
+      *_implementation->conn, built.sql, std::move(built.params)};
+
+  std::vector<trading_summary_row> rows;
+  while (pg_query.step()) {
+    trading_summary_row row;
+    int32_t symbol_id = 0;
+    pg_query.read_all(
+        symbol_id,
+        row.total_trades,
+        row.buy_count,
+        row.sell_count,
+        row.hold_count,
+        row.buy_quantity,
+        row.sell_quantity,
+        row.buy_notional,
+        row.sell_notional,
+        row.dry_run_count,
+        row.live_count,
+        row.avg_confidence,
+        row.first_trade_at,
+        row.last_trade_at,
+        row.candle_count,
+        row.open,
+        row.close,
+        row.high,
+        row.low,
+        row.total_volume);
+    row.symbol = static_cast<stock::Symbol>(symbol_id);
+    rows.push_back(std::move(row));
+  }
+  return rows;
 }
 
 symbols_metadata postgres_reader_db::read_symbols_metadata() {

@@ -10,12 +10,21 @@
 #include <string_view>
 #include <utility>
 
+#include "data/trade.pb.h"
+
 namespace howling::reader_internal {
 namespace {
 
 constexpr int64_t MICROSECONDS_PER_SECOND = 1'000'000;
 constexpr int64_t MAX_BUCKET_SECONDS =
     std::numeric_limits<int64_t>::max() / MICROSECONDS_PER_SECOND;
+
+constexpr int32_t HOLD_ACTION_ID =
+    static_cast<int32_t>(howling::trading::Action::HOLD);
+constexpr int32_t BUY_ACTION_ID =
+    static_cast<int32_t>(howling::trading::Action::BUY);
+constexpr int32_t SELL_ACTION_ID =
+    static_cast<int32_t>(howling::trading::Action::SELL);
 
 std::string_view order_direction(sort_order order) {
   return order == sort_order::ASCENDING ? "ASC" : "DESC";
@@ -178,6 +187,137 @@ built_query build_trades_sql(const trade_query& query) {
   builder.append_time_range("executed_at", query.start_time, query.end_time)
       .append_order_by("executed_at", query.order)
       .append_pagination(query.limit, query.offset);
+  return builder.finish();
+}
+
+built_query build_trading_summary_sql(const summary_query& query) {
+  query_builder builder;
+  std::string trade_where = "WHERE TRUE";
+  std::string candle_where = "WHERE TRUE";
+  std::string candle_time_filter;
+
+  if (query.symbol) {
+    builder.bind(static_cast<int32_t>(*query.symbol));
+    const int symbol_param = builder.param_count();
+    trade_where += std::format(" AND symbol = ${}", symbol_param);
+    candle_where += std::format(" AND symbol = ${}", symbol_param);
+  }
+  if (query.dry_run) {
+    builder.bind(*query.dry_run);
+    trade_where += std::format(" AND dry_run = ${}", builder.param_count());
+  }
+  if (query.start_time && query.end_time) {
+    builder.bind(*query.start_time);
+    const int start_param = builder.param_count();
+    builder.bind(*query.end_time);
+    const int end_param = builder.param_count();
+    trade_where += std::format(
+        " AND executed_at BETWEEN ${} AND ${}", start_param, end_param);
+    const std::string candle_between = std::format(
+        " AND opened_at BETWEEN ${} AND ${}", start_param, end_param);
+    candle_where += candle_between;
+    candle_time_filter += candle_between;
+  } else if (query.start_time) {
+    builder.bind(*query.start_time);
+    const int start_param = builder.param_count();
+    trade_where += std::format(" AND executed_at >= ${}", start_param);
+    candle_where += std::format(" AND opened_at >= ${}", start_param);
+    candle_time_filter += std::format(" AND opened_at >= ${}", start_param);
+  } else if (query.end_time) {
+    builder.bind(*query.end_time);
+    const int end_param = builder.param_count();
+    trade_where += std::format(" AND executed_at <= ${}", end_param);
+    candle_where += std::format(" AND opened_at <= ${}", end_param);
+    candle_time_filter += std::format(" AND opened_at <= ${}", end_param);
+  }
+
+  builder.append(
+      std::format(
+          R"sql(
+        WITH trade_summary AS (
+          SELECT
+            symbol,
+            COUNT(*)::BIGINT AS total_trades,
+            COUNT(*) FILTER (WHERE action = {3})::BIGINT AS buy_count,
+            COUNT(*) FILTER (WHERE action = {4})::BIGINT AS sell_count,
+            COUNT(*) FILTER (WHERE action = {5})::BIGINT AS hold_count,
+            COALESCE(SUM(quantity) FILTER (WHERE action = {3}), 0)::BIGINT
+              AS buy_quantity,
+            COALESCE(SUM(quantity) FILTER (WHERE action = {4}), 0)::BIGINT
+              AS sell_quantity,
+            COALESCE(
+              SUM(price * quantity) FILTER (WHERE action = {3}), 0
+            )::DOUBLE PRECISION AS buy_notional,
+            COALESCE(
+              SUM(price * quantity) FILTER (WHERE action = {4}), 0
+            )::DOUBLE PRECISION AS sell_notional,
+            COUNT(*) FILTER (WHERE dry_run)::BIGINT AS dry_run_count,
+            COUNT(*) FILTER (WHERE NOT dry_run)::BIGINT AS live_count,
+            AVG(confidence)::DOUBLE PRECISION AS avg_confidence,
+            MIN(executed_at) AS first_trade_at,
+            MAX(executed_at) AS last_trade_at
+          FROM trades
+          {0}
+          GROUP BY symbol
+        ),
+        candle_summary AS (
+          SELECT
+            symbol,
+            COUNT(*)::BIGINT AS candle_count,
+            MAX(high)::DOUBLE PRECISION AS high,
+            MIN(low)::DOUBLE PRECISION AS low,
+            COALESCE(SUM(volume), 0)::BIGINT AS total_volume
+          FROM candles
+          {1}
+          GROUP BY symbol
+        )
+        SELECT
+          COALESCE(trade_summary.symbol, candle_summary.symbol) AS symbol_id,
+          COALESCE(trade_summary.total_trades, 0)::BIGINT AS total_trades,
+          COALESCE(trade_summary.buy_count, 0)::BIGINT AS buy_count,
+          COALESCE(trade_summary.sell_count, 0)::BIGINT AS sell_count,
+          COALESCE(trade_summary.hold_count, 0)::BIGINT AS hold_count,
+          COALESCE(trade_summary.buy_quantity, 0)::BIGINT AS buy_quantity,
+          COALESCE(trade_summary.sell_quantity, 0)::BIGINT AS sell_quantity,
+          COALESCE(trade_summary.buy_notional, 0)::DOUBLE PRECISION
+            AS buy_notional,
+          COALESCE(trade_summary.sell_notional, 0)::DOUBLE PRECISION
+            AS sell_notional,
+          COALESCE(trade_summary.dry_run_count, 0)::BIGINT AS dry_run_count,
+          COALESCE(trade_summary.live_count, 0)::BIGINT AS live_count,
+          trade_summary.avg_confidence,
+          trade_summary.first_trade_at,
+          trade_summary.last_trade_at,
+          COALESCE(candle_summary.candle_count, 0)::BIGINT AS candle_count,
+          first_candle.open,
+          last_candle.close,
+          candle_summary.high,
+          candle_summary.low,
+          COALESCE(candle_summary.total_volume, 0)::BIGINT AS total_volume
+        FROM trade_summary
+        FULL OUTER JOIN candle_summary
+          ON trade_summary.symbol = candle_summary.symbol
+        LEFT JOIN LATERAL (
+          SELECT open::DOUBLE PRECISION AS open
+          FROM candles
+          WHERE symbol = candle_summary.symbol {2}
+          ORDER BY opened_at ASC
+          LIMIT 1
+        ) first_candle ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT close::DOUBLE PRECISION AS close
+          FROM candles
+          WHERE symbol = candle_summary.symbol {2}
+          ORDER BY opened_at DESC
+          LIMIT 1
+        ) last_candle ON TRUE
+        ORDER BY symbol_id ASC)sql",
+          trade_where,
+          candle_where,
+          candle_time_filter,
+          BUY_ACTION_ID,
+          SELL_ACTION_ID,
+          HOLD_ACTION_ID));
   return builder.finish();
 }
 
