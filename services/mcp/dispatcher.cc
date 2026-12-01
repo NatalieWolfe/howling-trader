@@ -85,6 +85,26 @@ void mcp_dispatcher::register_tool(std::unique_ptr<tool_handler> handler) {
   _tool_index.emplace(name, raw_handler);
 }
 
+void mcp_dispatcher::register_resource(
+    std::unique_ptr<resource_handler> handler) {
+  if (!handler) {
+    throw std::invalid_argument("Resource handler must not be null.");
+  }
+  const std::string uri(handler->uri());
+  if (uri.empty()) {
+    throw std::invalid_argument("Resource handler URI must not be empty.");
+  }
+  if (handler->name().empty()) {
+    throw std::invalid_argument("Resource handler name must not be empty.");
+  }
+  if (_resource_index.contains(uri)) {
+    throw std::invalid_argument("Duplicate resource handler URI: " + uri);
+  }
+  resource_handler* raw_handler = handler.get();
+  _resources.push_back(std::move(handler));
+  _resource_index.emplace(uri, raw_handler);
+}
+
 dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
   Json::Value parsed;
   try {
@@ -189,6 +209,10 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
     if (method == "tools/call") {
       return dispatch_result{.response = _handle_tools_call(id, params)};
     }
+    if (method == "resources/list") {
+      return dispatch_result{
+          .response = make_result_response(id, _handle_resources_list())};
+    }
   } catch (const std::exception& error) {
     return dispatch_result{
         .response =
@@ -271,6 +295,22 @@ Json::Value mcp_dispatcher::_handle_tools_call(
     return make_result_response(
         id, make_tool_call_result("Unknown tool error.", true));
   }
+}
+
+Json::Value mcp_dispatcher::_handle_resources_list() const {
+  Json::Value resources(Json::arrayValue);
+  for (const std::unique_ptr<resource_handler>& handler : _resources) {
+    Json::Value entry(Json::objectValue);
+    entry["uri"] = std::string(handler->uri());
+    entry["name"] = std::string(handler->name());
+    entry["description"] = std::string(handler->description());
+    entry["mimeType"] = std::string(handler->mime_type());
+    resources.append(std::move(entry));
+  }
+
+  Json::Value result(Json::objectValue);
+  result["resources"] = std::move(resources);
+  return result;
 }
 
 } // namespace howling::mcp

@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 
+#include "services/mcp/resource_handler.h"
 #include "services/mcp/tool_handler.h"
 #include "gtest/gtest.h"
 #include "json/value.h"
@@ -52,6 +53,45 @@ public:
     throw std::runtime_error("schema failure");
   }
   tool_result call(const Json::Value&) override { return tool_result::ok(""); }
+};
+
+class fake_resource_handler : public resource_handler {
+public:
+  using callback_type = std::function<std::string()>;
+
+  fake_resource_handler(
+      std::string uri,
+      std::string name,
+      std::string description,
+      std::string mime_type,
+      callback_type callback)
+      : _uri(std::move(uri)), _name(std::move(name)),
+        _description(std::move(description)), _mime_type(std::move(mime_type)),
+        _callback(std::move(callback)) {}
+
+  std::string_view uri() const override { return _uri; }
+  std::string_view name() const override { return _name; }
+  std::string_view description() const override { return _description; }
+  std::string_view mime_type() const override { return _mime_type; }
+  std::string read() override { return _callback(); }
+
+private:
+  std::string _uri;
+  std::string _name;
+  std::string _description;
+  std::string _mime_type;
+  callback_type _callback;
+};
+
+class throwing_description_resource_handler : public resource_handler {
+public:
+  std::string_view uri() const override { return "howling://broken-list"; }
+  std::string_view name() const override { return "BrokenList"; }
+  std::string_view description() const override {
+    throw std::runtime_error("description failure");
+  }
+  std::string_view mime_type() const override { return "text/plain"; }
+  std::string read() override { return ""; }
 };
 
 Json::Value make_simple_schema() {
@@ -322,14 +362,41 @@ TEST_F(McpDispatcherTest, ToolsCallInvalidParamsReturnsInvalidParams) {
       JSONRPC_INVALID_PARAMS);
 }
 
-TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
-  const dispatch_result resources_list = dispatcher.dispatch(
-      R"({"jsonrpc":"2.0","id":3,"method":"resources/list"})");
-  ASSERT_TRUE(resources_list.has_response());
-  EXPECT_EQ(
-      (*resources_list.response)["error"]["code"].asInt(),
-      JSONRPC_METHOD_NOT_FOUND);
+TEST_F(McpDispatcherTest, ResourcesListReturnsRegisteredResource) {
+  dispatcher.register_resource(
+      std::make_unique<fake_resource_handler>(
+          "howling://symbols",
+          "Symbols",
+          "Available trading symbols.",
+          "application/json",
+          []() { return R"({"symbols":["AAPL","SPY"]})"; }));
 
+  const dispatch_result list_result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":10,"method":"resources/list"})");
+  ASSERT_TRUE(list_result.has_response());
+  const Json::Value& resources = (*list_result.response)["result"]["resources"];
+  ASSERT_EQ(resources.size(), 1u);
+  EXPECT_EQ(resources[0]["uri"].asString(), "howling://symbols");
+  EXPECT_EQ(resources[0]["name"].asString(), "Symbols");
+  EXPECT_EQ(
+      resources[0]["description"].asString(), "Available trading symbols.");
+  EXPECT_EQ(resources[0]["mimeType"].asString(), "application/json");
+}
+
+TEST_F(McpDispatcherTest, ResourcesListCatchesHandlerExceptions) {
+  dispatcher.register_resource(
+      std::make_unique<throwing_description_resource_handler>());
+
+  const dispatch_result result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":21,"method":"resources/list"})");
+  ASSERT_TRUE(result.has_response());
+  EXPECT_EQ(
+      (*result.response)["error"]["code"].asInt(), JSONRPC_INTERNAL_ERROR);
+  EXPECT_EQ(
+      (*result.response)["error"]["message"].asString(), "description failure");
+}
+
+TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
   const dispatch_result resources_read = dispatcher.dispatch(
       R"({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"howling://x"}})");
   ASSERT_TRUE(resources_read.has_response());
@@ -401,6 +468,7 @@ TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
       std::invalid_argument);
 
   EXPECT_THROW(dispatcher.register_tool(nullptr), std::invalid_argument);
+  EXPECT_THROW(dispatcher.register_resource(nullptr), std::invalid_argument);
 
   EXPECT_THROW(
       dispatcher.register_tool(
@@ -410,6 +478,26 @@ TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
               make_simple_schema(),
               tool_annotations{},
               [](const Json::Value&) { return tool_result::ok("ok"); })),
+      std::invalid_argument);
+
+  EXPECT_THROW(
+      dispatcher.register_resource(
+          std::make_unique<fake_resource_handler>(
+              "",
+              "MissingUri",
+              "Missing URI.",
+              "text/plain",
+              []() { return ""; })),
+      std::invalid_argument);
+
+  EXPECT_THROW(
+      dispatcher.register_resource(
+          std::make_unique<fake_resource_handler>(
+              "howling://missing-name",
+              "",
+              "Missing name.",
+              "text/plain",
+              []() { return ""; })),
       std::invalid_argument);
 
   dispatcher.register_tool(
@@ -427,6 +515,21 @@ TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
               make_simple_schema(),
               tool_annotations{},
               [](const Json::Value&) { return tool_result::ok("ok"); })),
+      std::invalid_argument);
+
+  dispatcher.register_resource(
+      std::make_unique<fake_resource_handler>(
+          "howling://duplicate", "First", "First.", "text/plain", []() {
+            return "a";
+          }));
+  EXPECT_THROW(
+      dispatcher.register_resource(
+          std::make_unique<fake_resource_handler>(
+              "howling://duplicate",
+              "Second",
+              "Second.",
+              "text/plain",
+              []() { return "b"; })),
       std::invalid_argument);
 }
 
