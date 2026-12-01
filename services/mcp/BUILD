@@ -18,6 +18,7 @@ cc_library(
     srcs = ["dispatcher.cc"],
     hdrs = ["dispatcher.h"],
     deps = [
+        ":tool_handler",
         "//strings:json",
         "@jsoncpp",
     ],
@@ -28,6 +29,7 @@ cc_test(
     srcs = ["dispatcher_test.cc"],
     deps = [
         ":dispatcher",
+        ":tool_handler",
         "@googletest//:gtest_main",
         "@jsoncpp",
     ],
