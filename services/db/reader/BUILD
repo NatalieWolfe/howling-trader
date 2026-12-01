@@ -1,4 +1,5 @@
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 cc_library(
     name = "reader_db",
@@ -21,6 +22,46 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "sql_builder",
+    srcs = ["sql_builder.cc"],
+    hdrs = ["sql_builder.h"],
+    deps = [
+        ":reader_db",
+        "//services/db/pg:param_binder",
+    ],
+)
+
+cc_library(
+    name = "postgres_reader_db",
+    srcs = ["postgres_reader_db.cc"],
+    hdrs = ["postgres_reader_db.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":reader_db",
+        ":sql_builder",
+        "//services/db/pg:connection",
+        "//services/db/pg:query",
+        "@postgres//:libpq",
+    ],
+)
+
+cc_library(
+    name = "register",
+    srcs = ["register.cc"],
+    hdrs = ["register.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":postgres_reader_db",
+        ":reader_db",
+        "//services/db:environment",
+        "//services/db/pg:connection",
+        "//services/registry:register_service",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log",
+    ],
+)
+
 cc_test(
     name = "reader_db_pool_test",
     srcs = ["reader_db_pool_test.cc"],
@@ -28,5 +69,47 @@ cc_test(
         ":mock_reader_db",
         ":reader_db",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sql_builder_test",
+    srcs = ["sql_builder_test.cc"],
+    deps = [
+        ":reader_db",
+        ":sql_builder",
+        "//services/db/pg:types",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_binary(
+    name = "postgres_reader_db_test_bin",
+    testonly = True,
+    srcs = ["postgres_reader_db_test.cc"],
+    deps = [
+        ":postgres_reader_db",
+        ":reader_db",
+        "//services:mock_security",
+        "//services/db:environment",
+        "//services/db:postgres_database",
+        "//services/db/pg:connection",
+        "//services/db/pg:query",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:parse",
+        "@googletest//:gtest",
+        "@postgres//:libpq",
+    ],
+)
+
+sh_test(
+    name = "postgres_reader_db_test",
+    srcs = ["//services/db:run_postgres_database_test.sh"],
+    args = ["$(location :postgres_reader_db_test_bin)"],
+    data = [":postgres_reader_db_test_bin"],
+    tags = [
+        "local",
+        "no-remote",
+        "requires-network",
     ],
 )
