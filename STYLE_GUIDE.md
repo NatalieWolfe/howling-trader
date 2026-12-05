@@ -97,6 +97,12 @@ Use `#pragma once` for all header guards.
 Do not use `using` declarations or `using namespace` in header files. Always
 fully qualify types or matchers.
 
+Do not expose internal functions in headers just to add testing. Prefer instead
+to test the methods users of that header are expected to use.
+
+Do not put large inline functions into headers to avoid creating .cc files.
+Inline functions in headers should be short, one or two lines.
+
 ## Absolute Includes
 Include all project files using their full path from the workspace root.
 
@@ -105,21 +111,27 @@ Include all project files using their full path from the workspace root.
 #include "services/db/schema/schema.h"
 ```
 
-## Raw SQL
-Use raw string literals with the `sql` delimiter for SQL queries.
+## Embedded Code In Raw Strings
+Use raw string literals when embedding other languages into code. Put the
+language's extension (e.g. `sql`, `proto`, `json`) into the raw string
+delimeter. If the raw string is very short, it is okay to omit the extension.
 
 **Good:**
 ```cpp
 R"sql(
   SELECT refresh_token FROM auth_tokens
 )sql"
+
+R"({"error": "oh no!"})"
 ```
 
 ## Modern C++
+Follow the C++23 standard.
+
 Prefer `std::generator`, `std::future`, and `std::string_view` where
 appropriate. Prefer `std::unique_ptr` and `std::shared_ptr` over raw `new`/
 `delete`. Use `[[nodiscard]]` for functions where ignoring the return value is
-likely a bug (e.g., `empty()`, `size()`).
+likely a bug (e.g., `empty()`, `size()`). Use `std::views` pipe chains.
 
 ## Thread Safety
 Classes designed for multi-threaded use should explicitly state their
@@ -156,8 +168,10 @@ should open on the same line.
 
 **Good:**
 ```cpp
-if (condition) {
-  do_something();
+if (condition) do_something();
+
+if (some_other_longer_condition) {
+  this_would_not_fit_on_the_same_line_under_80_columns();
 }
 
 void function() {
@@ -167,7 +181,8 @@ void function() {
 
 ## Comments
 All comments should use full sentences with correct grammar, spelling, and
-punctuation.
+punctuation. Keep comments brief and succinct. Link to external documentation
+when appropriate.
 
 **Good:**
 ```cpp
@@ -216,6 +231,21 @@ spaces:
  */
 ```
 
+Keep a blank comment line between blocks of tags.
+
+```cpp
+/**
+ * @brief Description.
+ *
+ * @param foo    Some parameter.
+ * @param fizzle Some other parameter.
+ *
+ * @throws std::exception - When things are bad.
+ *
+ * @return The thing you expect.
+ */
+```
+
 ## Single-line Blocks
 Simple if/for/while statements may be written on a single line without braces if
 they are short and clear. Single-line bodies that fit on the same line as their
@@ -233,6 +263,7 @@ if (condition) {
   do_something_else();
 }
 ```
+
 **Bad:**
 ```cpp
 if (!exists) { return; } // Single-line body on same line does not need braces.
@@ -262,6 +293,7 @@ auto itr = buffer.begin();
 const std::chrono::steady_clock::time_point now =
     std::chrono::steady_clock::now();
 ```
+
 **Bad:**
 ```cpp
 const auto now = std::chrono::steady_clock::now();
@@ -278,6 +310,7 @@ if (!callback) {
   throw std::invalid_argument("Callback must not be empty.");
 }
 ```
+
 **Bad:**
 ```cpp
 if (!callback) return {};
@@ -296,6 +329,7 @@ void fetch_candles(
     const fetch_options& options,
     std::function<void(const candle&)> callback);
 ```
+
 **Bad:**
 ```cpp
 void start_stream(
@@ -305,3 +339,9 @@ void fetch_candles(
     const std::string& symbol,
     std::function<void(const candle&)> callback);
 ```
+
+## Bazel Target Visibility
+Only add visibility rules to Bazel targets as needed. When adding a new target
+that does not yet have any dependents, do not include a visibility rule. Only
+use `//visibility:public` for truly general-purpose targets, like utilities in
+`//strings`.
