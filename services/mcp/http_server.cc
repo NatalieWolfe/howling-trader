@@ -4,8 +4,8 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
-#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -47,6 +47,7 @@
 #include "strings/format.h"
 #include "strings/json.h"
 #include "strings/trim.h"
+#include "json/value.h"
 
 namespace howling::mcp {
 namespace {
@@ -228,15 +229,21 @@ bool is_allowed_loopback_origin(std::string_view origin) {
 struct mcp_http_server::implementation :
     public std::enable_shared_from_this<mcp_http_server::implementation> {
   class http_session;
+  class in_flight_guard;
 
   asio::io_context& io_context;
   asio::ip::tcp::acceptor acceptor;
   const mcp_dispatcher& dispatcher;
+  std::size_t worker_thread_count;
   asio::thread_pool worker_pool;
   std::size_t max_body_bytes;
   std::chrono::seconds request_timeout;
+  std::chrono::steady_clock::time_point started_at;
   unsigned short bound_port;
   std::atomic<bool> started{false};
+  std::atomic<std::size_t> in_flight_request_count{0};
+  std::atomic<std::uint64_t> total_request_count{0};
+  std::atomic<std::uint64_t> error_response_count{0};
   std::mutex state_mutex;
   bool stopped = false;
   std::unordered_map<http_session*, std::weak_ptr<http_session>>
@@ -248,9 +255,11 @@ struct mcp_http_server::implementation :
       const mcp_dispatcher& dispatcher,
       const http_server_options& options)
       : io_context(io_context), acceptor(asio::make_strand(io_context)),
-        dispatcher(dispatcher), worker_pool(options.worker_threads),
+        dispatcher(dispatcher), worker_thread_count(options.worker_threads),
+        worker_pool(options.worker_threads),
         max_body_bytes(options.max_body_bytes),
-        request_timeout(options.request_timeout), bound_port(0) {
+        request_timeout(options.request_timeout),
+        started_at(std::chrono::steady_clock::now()), bound_port(0) {
     const asio::ip::address address =
         asio::ip::make_address(options.bind_address);
     const asio::ip::tcp::endpoint endpoint(address, options.port);
@@ -277,8 +286,56 @@ struct mcp_http_server::implementation :
     return active_sessions.size();
   }
 
+  std::chrono::seconds uptime() const {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now() - started_at);
+  }
+
   void do_accept();
   void stop();
+};
+
+/**
+ * @brief Move-only RAII guard tracking an in-flight worker-pool dispatch.
+ *
+ * Increments `in_flight_request_count` on construction and decrements it once
+ * via `release()` or destruction. Construct before posting to `worker_pool`,
+ * move into the worker task, and call `release()` before posting the HTTP
+ * response back to the I/O strand so the count drops before the client
+ * observes completion while still decrementing on any exception or failed post.
+ */
+class mcp_http_server::implementation::in_flight_guard {
+public:
+  explicit in_flight_guard(std::shared_ptr<implementation> server)
+      : _server(std::move(server)) {
+    _server->in_flight_request_count.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  in_flight_guard(const in_flight_guard&) = delete;
+  in_flight_guard& operator=(const in_flight_guard&) = delete;
+
+  in_flight_guard(in_flight_guard&& other) noexcept
+      : _server(std::move(other._server)) {}
+
+  in_flight_guard& operator=(in_flight_guard&& other) noexcept {
+    if (this != &other) {
+      release();
+      _server = std::move(other._server);
+    }
+    return *this;
+  }
+
+  ~in_flight_guard() { release(); }
+
+  void release() noexcept {
+    if (_server) {
+      _server->in_flight_request_count.fetch_sub(1, std::memory_order_relaxed);
+      _server.reset();
+    }
+  }
+
+private:
+  std::shared_ptr<implementation> _server;
 };
 
 class mcp_http_server::implementation::http_session :
@@ -327,6 +384,7 @@ private:
       return;
     }
     if (error_code == http::error::body_limit) {
+      _server->total_request_count.fetch_add(1, std::memory_order_relaxed);
       _write_response(make_json_response(
           http::status::payload_too_large,
           /*version=*/11,
@@ -349,6 +407,7 @@ private:
   }
 
   void _handle_request(http_request request) {
+    _server->total_request_count.fetch_add(1, std::memory_order_relaxed);
     const unsigned int version = request.version();
     const bool keep_alive = request.keep_alive();
     const std::string_view path = extract_request_path(request.target());
@@ -423,13 +482,20 @@ private:
     std::lock_guard<std::mutex> lock(_server->state_mutex);
     if (_server->stopped) return false;
 
+    implementation::in_flight_guard guard(_server);
+
     // Offload JSON-RPC dispatch to the worker thread pool so slow handlers
     // never block network I/O or /status probes.
     asio::post(
         _server->worker_pool,
-        [self, body = std::move(body), version, keep_alive]() {
+        [self,
+         body = std::move(body),
+         version,
+         keep_alive,
+         guard = std::move(guard)]() mutable {
           http_response response =
               self->_run_mcp_dispatch(body, version, keep_alive);
+          guard.release();
           asio::post(
               self->_stream.get_executor(),
               [self, response = std::move(response)]() mutable {
@@ -485,17 +551,29 @@ private:
 
     // Handle health checks directly on the I/O strand without touching the
     // worker thread pool.
+    Json::Value payload(Json::objectValue);
+    payload["status"] = "ok";
+    payload["uptime_seconds"] =
+        static_cast<Json::Int64>(_server->uptime().count());
+    payload["active_sessions"] =
+        static_cast<Json::UInt64>(_server->active_session_count());
+    payload["worker_threads"] =
+        static_cast<Json::UInt64>(_server->worker_thread_count);
+    payload["in_flight_requests"] = static_cast<Json::UInt64>(
+        _server->in_flight_request_count.load(std::memory_order_relaxed));
+    payload["total_requests"] = static_cast<Json::UInt64>(
+        _server->total_request_count.load(std::memory_order_relaxed));
+    payload["error_responses"] = static_cast<Json::UInt64>(
+        _server->error_response_count.load(std::memory_order_relaxed));
     _write_response(make_json_response(
-        http::status::ok,
-        version,
-        keep_alive,
-        std::format(
-            R"({{"status":"ok","active_sessions":{}}})",
-            _server->active_session_count())));
+        http::status::ok, version, keep_alive, to_string(payload)));
   }
 
   void _write_response(http_response response) {
     if (_closed) return;
+    if (response.result_int() >= 400) {
+      _server->error_response_count.fetch_add(1, std::memory_order_relaxed);
+    }
 
     _response = std::move(response);
     _stream.expires_after(_server->request_timeout);

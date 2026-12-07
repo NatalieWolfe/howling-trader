@@ -224,14 +224,28 @@ TEST_F(McpHttpServerTest, StatusAndUnknownPathEndpoints) {
       http::request<http::string_body>{http::verb::get, "/status", 11});
   EXPECT_EQ(status_response.result(), http::status::ok);
   EXPECT_EQ(status_response[http::field::content_type], "application/json");
-  EXPECT_EQ(status_response.body(), R"({"status":"ok","active_sessions":1})");
+  const Json::Value status_body = to_json(status_response.body());
+  EXPECT_EQ(status_body["status"].asString(), "ok");
+  EXPECT_TRUE(status_body["uptime_seconds"].isInt64());
+  EXPECT_GE(status_body["uptime_seconds"].asInt64(), 0);
+  EXPECT_EQ(status_body["active_sessions"].asUInt64(), 1u);
+  EXPECT_EQ(
+      status_body["worker_threads"].asUInt64(),
+      static_cast<Json::UInt64>(DEFAULT_WORKER_THREADS));
+  EXPECT_EQ(status_body["in_flight_requests"].asUInt64(), 0u);
+  EXPECT_EQ(status_body["total_requests"].asUInt64(), 1u);
+  EXPECT_EQ(status_body["error_responses"].asUInt64(), 0u);
 
   // Opening a second connection should be reflected in active_sessions.
   test_client second_client(server.port());
   const http::response<http::string_body> second_status = second_client.send(
       http::request<http::string_body>{http::verb::get, "/status", 11});
   EXPECT_EQ(second_status.result(), http::status::ok);
-  EXPECT_EQ(second_status.body(), R"({"status":"ok","active_sessions":2})");
+  const Json::Value second_body = to_json(second_status.body());
+  EXPECT_EQ(second_body["status"].asString(), "ok");
+  EXPECT_EQ(second_body["active_sessions"].asUInt64(), 2u);
+  EXPECT_EQ(second_body["total_requests"].asUInt64(), 2u);
+  EXPECT_EQ(second_body["error_responses"].asUInt64(), 0u);
 
   const http::response<http::string_body> post_status_response = client.send(
       http::request<http::string_body>{http::verb::post, "/status", 11});
@@ -241,6 +255,13 @@ TEST_F(McpHttpServerTest, StatusAndUnknownPathEndpoints) {
   const http::response<http::string_body> missing_response = client.send(
       http::request<http::string_body>{http::verb::get, "/unknown", 11});
   EXPECT_EQ(missing_response.result(), http::status::not_found);
+
+  const http::response<http::string_body> after_errors = client.send(
+      http::request<http::string_body>{http::verb::get, "/status", 11});
+  EXPECT_EQ(after_errors.result(), http::status::ok);
+  const Json::Value after_errors_body = to_json(after_errors.body());
+  EXPECT_EQ(after_errors_body["total_requests"].asUInt64(), 5u);
+  EXPECT_EQ(after_errors_body["error_responses"].asUInt64(), 2u);
 }
 
 TEST_F(McpHttpServerTest, OriginHeaderEnforcesLoopbackOnlyAndRejectsMultiple) {
@@ -538,6 +559,14 @@ TEST_F(McpHttpServerTest, BodyExceedingLimitReturnsPayloadTooLarge) {
 
   const http::response<http::string_body> response = client.send(request);
   EXPECT_EQ(response.result(), http::status::payload_too_large);
+
+  test_client status_client(server.port());
+  const http::response<http::string_body> status_response = status_client.send(
+      http::request<http::string_body>{http::verb::get, "/status", 11});
+  ASSERT_EQ(status_response.result(), http::status::ok);
+  const Json::Value status_body = to_json(status_response.body());
+  EXPECT_EQ(status_body["total_requests"].asUInt64(), 2u);
+  EXPECT_EQ(status_body["error_responses"].asUInt64(), 1u);
 }
 
 TEST_F(McpHttpServerTest, SlowToolHandlerDoesNotBlockStatusEndpoint) {
@@ -578,7 +607,13 @@ TEST_F(McpHttpServerTest, SlowToolHandlerDoesNotBlockStatusEndpoint) {
   const http::response<http::string_body> status_response = status_client.send(
       http::request<http::string_body>{http::verb::get, "/status", 11});
   EXPECT_EQ(status_response.result(), http::status::ok);
-  EXPECT_EQ(status_response.body(), R"({"status":"ok","active_sessions":2})");
+  const Json::Value status_body = to_json(status_response.body());
+  EXPECT_EQ(status_body["status"].asString(), "ok");
+  EXPECT_EQ(status_body["active_sessions"].asUInt64(), 2u);
+  EXPECT_EQ(status_body["worker_threads"].asUInt64(), 1u);
+  EXPECT_EQ(status_body["in_flight_requests"].asUInt64(), 1u);
+  EXPECT_EQ(status_body["total_requests"].asUInt64(), 2u);
+  EXPECT_EQ(status_body["error_responses"].asUInt64(), 0u);
 
   // Unblock the slow tool and verify its response completes cleanly.
   release_promise.set_value();
@@ -589,6 +624,14 @@ TEST_F(McpHttpServerTest, SlowToolHandlerDoesNotBlockStatusEndpoint) {
   EXPECT_EQ(slow_result.result(), http::status::ok);
   const Json::Value parsed = to_json(slow_result.body());
   EXPECT_EQ(parsed["result"]["content"][0]["text"].asString(), "unblocked");
+
+  const http::response<http::string_body> after_status = status_client.send(
+      http::request<http::string_body>{http::verb::get, "/status", 11});
+  ASSERT_EQ(after_status.result(), http::status::ok);
+  const Json::Value after_body = to_json(after_status.body());
+  EXPECT_EQ(after_body["in_flight_requests"].asUInt64(), 0u);
+  EXPECT_EQ(after_body["total_requests"].asUInt64(), 3u);
+  EXPECT_EQ(after_body["error_responses"].asUInt64(), 0u);
 }
 
 TEST_F(McpHttpServerTest, StopClosesOpenKeepAliveClientSoIoContextExits) {
