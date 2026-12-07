@@ -226,6 +226,10 @@ TEST_F(McpHttpServerTest, StatusAndUnknownPathEndpoints) {
   EXPECT_EQ(status_response[http::field::content_type], "application/json");
   const Json::Value status_body = to_json(status_response.body());
   EXPECT_EQ(status_body["status"].asString(), "ok");
+  EXPECT_EQ(status_body["server_name"].asString(), "test-mcp");
+  EXPECT_EQ(status_body["server_version"].asString(), "0.1.0");
+  EXPECT_EQ(status_body["tool_count"].asUInt64(), 1u);
+  EXPECT_EQ(status_body["resource_count"].asUInt64(), 1u);
   EXPECT_TRUE(status_body["uptime_seconds"].isInt64());
   EXPECT_GE(status_body["uptime_seconds"].asInt64(), 0);
   EXPECT_EQ(status_body["active_sessions"].asUInt64(), 1u);
@@ -609,6 +613,10 @@ TEST_F(McpHttpServerTest, SlowToolHandlerDoesNotBlockStatusEndpoint) {
   EXPECT_EQ(status_response.result(), http::status::ok);
   const Json::Value status_body = to_json(status_response.body());
   EXPECT_EQ(status_body["status"].asString(), "ok");
+  EXPECT_EQ(status_body["server_name"].asString(), "test-mcp");
+  EXPECT_EQ(status_body["server_version"].asString(), "0.1.0");
+  EXPECT_EQ(status_body["tool_count"].asUInt64(), 2u);
+  EXPECT_EQ(status_body["resource_count"].asUInt64(), 1u);
   EXPECT_EQ(status_body["active_sessions"].asUInt64(), 2u);
   EXPECT_EQ(status_body["worker_threads"].asUInt64(), 1u);
   EXPECT_EQ(status_body["in_flight_requests"].asUInt64(), 1u);
