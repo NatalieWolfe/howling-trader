@@ -1,29 +1,80 @@
 # Howling Trader — Agent Repository Guide
 
-`howling-trader` is a C++23 algorithmic trading system built with Bazel `9.3.3` (`.bazelversion`), Bzlmod (`MODULE.bazel`, `MODULE.bazel.lock`), and BoringSSL (`.bazelrc`).
+`howling-trader` is a C++23 algorithmic trading system built with Bazel `9.3.3`
+(`.bazelversion`), Bzlmod (`MODULE.bazel`, `MODULE.bazel.lock`), and BoringSSL
+(`.bazelrc`).
 
-Before editing code or `BUILD` files, follow `STYLE_GUIDE.md` (symlinked at `.gemini/styleguide.md`) and `.clang-format` for C++23 naming, Doxygen comments, includes, and Bazel conventions.
+Before editing code or `BUILD` files, follow `STYLE_GUIDE.md` (symlinked at
+`.gemini/styleguide.md`) and `.clang-format` for C++23 naming, Doxygen comments,
+includes, and Bazel conventions.
 
 ## Build, Test & Format
 
-- **Full test suite**: `bazel test //...` (CI runs `CC=gcc-14 CXX=g++-14 bazel test --config=ci //...` with `--compilation_mode=opt`).
-- **Docker-backed test**: `//services/db:postgres_database_test` (`services/db/run_postgres_database_test.sh`) is `local` and spawns a `postgres:16-alpine` Docker container.
-- **Scheduler script test**: `//:schedule_trade_test` (root `BUILD`) tests `schedule_trade.sh` via `schedule_trade_test.sh`.
-- **Formatting** (`.github/workflows/ci.yml`): `find . -name "*.cc" -o -name "*.h" | xargs -r clang-format-20 --dry-run --Werror`.
-- **Local stack**: `bazel run //infrastructure:services-up`, `//infrastructure:auth-refresh`, `//infrastructure:local-up`, `//infrastructure:local-restart`, `//infrastructure:local-down`.
+- **Full test suite**: `bazel test //...` (CI runs
+  `CC=gcc-14 CXX=g++-14 bazel test --config=ci //...` with
+  `--compilation_mode=opt`).
+- **Docker-backed test**: `//services/db:postgres_database_test`
+  (`services/db/run_postgres_database_test.sh`) is `local` and spawns a
+  `postgres:16-alpine` Docker container.
+- **Scheduler script test**: `//:schedule_trade_test` (root `BUILD`) tests
+  `schedule_trade.sh` via `schedule_trade_test.sh`.
+- **Formatting** (`.github/workflows/ci.yml`):
+  `find . -name "*.cc" -o -name "*.h" |
+  xargs -r clang-format-20 --dry-run --Werror`.
+- **Local stack**: `bazel run //infrastructure:services-up`,
+  `//infrastructure:auth-refresh`, `//infrastructure:local-up`,
+  `//infrastructure:local-restart`, `//infrastructure:local-down`.
 
 ## Key Entrypoints
 
-- **`howling_tools/` binaries**: `execute.cc` (`:execute`, OCI `:execute_image` — live/headless trader), `evaluate.cc` (backtester over `data/history/` or DB), `visualize.cc` (terminal candle/decision viewer), `fetch.cc` (historical data downloader).
-- **`services/` binaries**: `oauth/server.cc` (OAuth gRPC+HTTP server + Telegram alerts), `oauth/auth_refresh.cc` (token refresher), `simulation/server.cc` (`SimulationService` gRPC server), `db/schema_upgrade.cc` (database schema migrator).
-- **Scripts & Compose**: `schedule_trade.sh` (market-open orchestrator invoking `services-up`, `auth-refresh`, `execute`), `fetch.sh` (batch wrapper around `bazel-bin/howling_tools/fetch`), `infrastructure/docker-compose.yml` (full container stack).
+- **`howling_tools/` binaries**: `execute.cc` (`:execute`, OCI `:execute_image`
+  — live/headless trader), `evaluate.cc` (backtester over `data/history/` or
+  DB), `visualize.cc` (terminal candle/decision viewer), `fetch.cc` (historical
+  data downloader).
+- **`services/` binaries**: `oauth/server.cc` (OAuth gRPC+HTTP server + Telegram
+  alerts), `oauth/auth_refresh.cc` (token refresher), `simulation/server.cc`
+  (`SimulationService` gRPC server), `db/schema_upgrade.cc` (database schema
+  migrator).
+- **Scripts & Compose**: `schedule_trade.sh` (market-open orchestrator invoking
+  `services-up`, `auth-refresh`, `execute`), `fetch.sh` (batch wrapper around
+  `bazel-bin/howling_tools/fetch`), `infrastructure/docker-compose.yml` (full
+  container stack).
 
 ## Repository Layout
 
-- **`api/` & `api/schwab/`**: Broker/market-data clients — `alpaca.{h,cc}`, `schwab.{h,cc}`, and Schwab `configuration`, `connect`, `oauth`, `utils`.
-- **`data/`**: Core `.proto` schemas (`account`, `analyzer`, `candle`, `market`, `stock`, `trade`), aggregation/loaders (`aggregate`, `analyzer`, `analyzer_utils`, `load_analyzer`, `utilities`, `wilder_rma`), 14 strategy analyzers under **`data/analyzers/`** (`atr`, `bollinger`, `cmf`, `ema_ribbon`, `gap_momentum`, `howling`, `macd`, `market_hours`, `noop`, `pivot_points`, `profit`, `rsi`, `vwap`, `zig_zag`), and `.textproto` candle fixtures in **`data/history/`** (`AAPL`, `AMD`, `INTC`, `MU`, `NVDA`, `RIVN`).
-- **`trading/`**: Execution and portfolio tracking (`executor`, `trading_state`, `metrics`, `pricing`).
+- **`api/` & `api/schwab/`**: Broker/market-data clients — `alpaca.{h,cc}`,
+  `schwab.{h,cc}`, and Schwab `configuration`, `connect`, `oauth`, `utils`.
+- **`data/`**: Core `.proto` schemas (`account`, `analyzer`, `candle`, `market`,
+  `stock`, `trade`), aggregation/loaders (`aggregate`, `analyzer`,
+  `analyzer_utils`, `load_analyzer`, `utilities`, `wilder_rma`), 14 strategy
+  analyzers under **`data/analyzers/`** (`atr`, `bollinger`, `cmf`,
+  `ema_ribbon`, `gap_momentum`, `howling`, `macd`, `market_hours`, `noop`,
+  `pivot_points`, `profit`, `rsi`, `vwap`, `zig_zag`), and `.textproto` candle
+  fixtures in **`data/history/`** (`AAPL`, `AMD`, `INTC`, `MU`, `NVDA`, `RIVN`).
+- **`trading/`**: Execution and portfolio tracking (`executor`, `trading_state`,
+  `metrics`, `pricing`).
 - **`howling_tools/`**: Trading/evaluation CLI binaries and `session_shutdown`.
-- **`services/`**: Shared interfaces (`service_base.h`, `database.h`, `security.h`, `candle_storage.h`), `authenticate`, `market_watch`, mocks; **`registry/`** (type-indexed service locator); **`db/` & `db/schema/`** (`postgres_database`, `sqlite_database`, `schema_upgrade`, SQL `full.sql`, `update_2.sql`–`update_5.sql`); **`oauth/` & `oauth/proto/`** (`auth_service.proto`, gRPC/HTTP OAuth, Telegram); **`simulation/` & `proto/`** (`simulation_service.proto`); **`security/`** (OpenBao KV/Transit/PKI `bao_client`); **`mcp/`** (MCP `2025-03-26` JSON-RPC 2.0 `http_server`, `dispatcher`, tool/resource handlers).
-- **`infrastructure/` & `grafana/`**: `docker-compose.yml`, `env.example`, `Caddyfile`, `caddy/Dockerfile`, `containers.bzl`, `multirun.bzl`, `local-*.sh`; `grafana/` provisioning YAML and `dashboards/howling_trading_console.json`.
-- **Foundation & config**: `cli/` (ANSI terminal printing), `containers/` (`buffered_stream`, `circular_buffer`, `resource_pool`, `vector`), `environment/` (`init`, `configuration`, `runfiles`), `files/` (filesystem helpers), `functional/` (`retry`), `logs/` & `logs/testing/` (`stdout_sink`, `json_sink`, `log_capture`), `net/` (Boost.Asio/Beast TLS HTTP, `gzip`, `url.h`, `test_tls_cert`), `signaling/` (`cancellation`, `signal_handler`), `strings/` (`format`, `json`, `parse`, `trim`), `time/` (`conversion`, `market_time`, `thread_safe`, `wait`), `patches/` (`postgres.BUILD`, `postgres_boringssl.patch`, `openssl_as_boringssl/`), `.github/` (`workflows/ci.yml`), `.gemini/` (`styleguide.md`), `.vscode/` (`c_cpp_properties.json`, `settings.json`).
+- **`services/`**: Shared interfaces (`service_base.h`, `database.h`,
+  `security.h`, `candle_storage.h`), `authenticate`, `market_watch`, mocks;
+  **`registry/`** (type-indexed service locator); **`db/` & `db/schema/`**
+  (`postgres_database`, `sqlite_database`, `schema_upgrade`, SQL `full.sql`,
+  `update_2.sql`–`update_5.sql`); **`oauth/` & `oauth/proto/`**
+  (`auth_service.proto`, gRPC/HTTP OAuth, Telegram);
+  **`simulation/` & `proto/`** (`simulation_service.proto`); **`security/`**
+  (OpenBao KV/Transit/PKI `bao_client`); **`mcp/`** (MCP `2025-03-26` JSON-RPC
+  2.0 `http_server`, `dispatcher`, tool/resource handlers).
+- **`infrastructure/` & `grafana/`**: `docker-compose.yml`, `env.example`,
+  `Caddyfile`, `caddy/Dockerfile`, `containers.bzl`, `multirun.bzl`,
+  `local-*.sh`; `grafana/` provisioning YAML and
+  `dashboards/howling_trading_console.json`.
+- **Foundation & config**: `cli/` (ANSI terminal printing), `containers/`
+  (`buffered_stream`, `circular_buffer`, `resource_pool`, `vector`),
+  `environment/` (`init`, `configuration`, `runfiles`), `files/` (filesystem
+  helpers), `functional/` (`retry`), `logs/` & `logs/testing/` (`stdout_sink`,
+  `json_sink`, `log_capture`), `net/` (Boost.Asio/Beast TLS HTTP, `gzip`,
+  `url.h`, `test_tls_cert`), `signaling/` (`cancellation`, `signal_handler`),
+  `strings/` (`format`, `json`, `parse`, `trim`), `time/` (`conversion`,
+  `market_time`, `thread_safe`, `wait`), `patches/` (`postgres.BUILD`,
+  `postgres_boringssl.patch`, `openssl_as_boringssl/`), `.github/`
+  (`workflows/ci.yml`), `.gemini/` (`styleguide.md`), `.vscode/`
+  (`c_cpp_properties.json`, `settings.json`).
