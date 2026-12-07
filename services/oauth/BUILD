@@ -53,7 +53,10 @@ cc_binary(
         "//services/db:register",
         "//services/registry",
         "//services/security:register",
+        "//time:conversion",
+        "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/time",
     ],
 )
 
