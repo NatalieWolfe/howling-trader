@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -55,9 +56,10 @@ struct dispatch_result {
  * @brief Registry and JSON-RPC 2.0 dispatcher for MCP `2025-03-26`.
  *
  * Thread safety: `register_tool()` and `register_resource()` are not
- * thread-safe and must complete before concurrent `dispatch()` or
- * `dispatch_request()` calls begin. Once registration is complete, `dispatch()`
- * and `dispatch_request()` are thread-safe provided that all registered
+ * thread-safe and must complete before concurrent `dispatch()`,
+ * `dispatch_request()`, or metadata accessor calls begin. Once registration is
+ * complete, `dispatch()`, `dispatch_request()`, `info()`, `tool_count()`, and
+ * `resource_count()` are thread-safe provided that all registered
  * `tool_handler` and `resource_handler` instances are thread-safe.
  */
 class mcp_dispatcher {
@@ -98,6 +100,21 @@ public:
    *  empty, or a resource with the same URI is already registered.
    */
   void register_resource(std::unique_ptr<resource_handler> handler);
+
+  /**
+   * @brief Returns the configured server name and version.
+   */
+  [[nodiscard]] const server_info& info() const { return _server_info; }
+
+  /**
+   * @brief Returns the number of registered tool handlers.
+   */
+  [[nodiscard]] std::size_t tool_count() const { return _tools.size(); }
+
+  /**
+   * @brief Returns the number of registered resource handlers.
+   */
+  [[nodiscard]] std::size_t resource_count() const { return _resources.size(); }
 
   /**
    * @brief Parses and dispatches a raw JSON-RPC 2.0 payload or batch array.

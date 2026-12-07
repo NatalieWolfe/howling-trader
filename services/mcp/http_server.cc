@@ -551,8 +551,15 @@ private:
 
     // Handle health checks directly on the I/O strand without touching the
     // worker thread pool.
+    const server_info& info = _server->dispatcher.info();
     Json::Value payload(Json::objectValue);
     payload["status"] = "ok";
+    payload["server_name"] = info.name;
+    payload["server_version"] = info.version;
+    payload["tool_count"] =
+        static_cast<Json::UInt64>(_server->dispatcher.tool_count());
+    payload["resource_count"] =
+        static_cast<Json::UInt64>(_server->dispatcher.resource_count());
     payload["uptime_seconds"] =
         static_cast<Json::Int64>(_server->uptime().count());
     payload["active_sessions"] =

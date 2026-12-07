@@ -62,6 +62,20 @@ protected:
       server_info{.name = "test-server", .version = "1.2.3"}};
 };
 
+TEST_F(McpDispatcherTest, ExposesServerInfoAndRegistrationCounts) {
+  EXPECT_EQ(dispatcher.info().name, "test-server");
+  EXPECT_EQ(dispatcher.info().version, "1.2.3");
+  EXPECT_EQ(dispatcher.tool_count(), 0u);
+  EXPECT_EQ(dispatcher.resource_count(), 0u);
+
+  dispatcher.register_tool(make_mock_tool("tool_a"));
+  dispatcher.register_tool(make_mock_tool("tool_b"));
+  dispatcher.register_resource(make_mock_resource("howling://res", "res"));
+
+  EXPECT_EQ(dispatcher.tool_count(), 2u);
+  EXPECT_EQ(dispatcher.resource_count(), 1u);
+}
+
 TEST_F(McpDispatcherTest, InitializeReturnsProtocolVersionAndCapabilities) {
   const dispatch_result result = dispatcher.dispatch(
       R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})");
