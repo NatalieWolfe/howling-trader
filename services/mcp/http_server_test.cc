@@ -245,6 +245,116 @@ TEST_F(McpHttpServerTest, OriginHeaderEnforcesLoopbackOnlyAndRejectsMultiple) {
   }
 }
 
+TEST_F(McpHttpServerTest, GetAndDeleteMcpReturn405WithAllowPost) {
+  running_server server(dispatcher);
+  test_client client(server.port());
+
+  const http::response<http::string_body> get_response = client.send(
+      http::request<http::string_body>{http::verb::get, "/mcp", 11});
+  EXPECT_EQ(get_response.result(), http::status::method_not_allowed);
+  EXPECT_EQ(get_response[http::field::allow], "POST");
+
+  const http::response<http::string_body> delete_response = client.send(
+      http::request<http::string_body>{http::verb::delete_, "/mcp", 11});
+  EXPECT_EQ(delete_response.result(), http::status::method_not_allowed);
+  EXPECT_EQ(delete_response[http::field::allow], "POST");
+}
+
+struct accept_header_param {
+  std::string name;
+  std::vector<std::string> accepts;
+  http::status expected_status;
+};
+
+class AcceptHeaderNegotiationTest :
+    public McpHttpServerTest,
+    public ::testing::WithParamInterface<accept_header_param> {};
+
+TEST_P(AcceptHeaderNegotiationTest, EvaluatesAcceptHeader) {
+  running_server server(dispatcher);
+  test_client client(server.port());
+
+  const accept_header_param& param = GetParam();
+  http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+  for (const std::string& accept : param.accepts) {
+    request.insert(http::field::accept, accept);
+  }
+  request.body() = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
+  EXPECT_EQ(client.send(request).result(), param.expected_status);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    AcceptHeaders,
+    AcceptHeaderNegotiationTest,
+    ::testing::Values(
+        accept_header_param{
+            .name = "ExactJson",
+            .accepts = {"application/json"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "ApplicationWildcard",
+            .accepts = {"application/*"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "AnyWildcard",
+            .accepts = {"*/*"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "JsonAndEventStream",
+            .accepts = {"application/json, text/event-stream"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "WeightedHtmlAndJson",
+            .accepts = {"text/html;q=0.5, application/json;q=0.9"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "MultipleAcceptHeadersCombined",
+            .accepts = {"text/html", "application/json"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "TextHtmlOnlyRejected",
+            .accepts = {"text/html"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "EventStreamOnlyRejected",
+            .accepts = {"text/event-stream"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "JsonZeroQualityRejected",
+            .accepts = {"application/json;q=0"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "JsonZeroPointZeroQualityRejected",
+            .accepts = {"application/json;q=0.0"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "JsonZeroPointZeroZeroZeroQualityRejected",
+            .accepts = {"application/json;q=0.000"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "ExactZeroOverridesAnyWildcard",
+            .accepts = {"application/json;q=0, */*;q=1"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "AnyWildcardZeroRejected",
+            .accepts = {"*/*;q=0"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "MalformedJsonQualityAloneRejected",
+            .accepts = {"application/json;q=+1.0"},
+            .expected_status = http::status::not_acceptable},
+        accept_header_param{
+            .name = "MalformedJsonQualityFallsBackToWildcard",
+            .accepts = {"application/json;q=+1.0, */*;q=1"},
+            .expected_status = http::status::not_implemented},
+        accept_header_param{
+            .name = "MalformedUnrelatedQualityIgnored",
+            .accepts = {"text/html;q=bad, application/json"},
+            .expected_status = http::status::not_implemented}),
+    [](const ::testing::TestParamInfo<accept_header_param>& info) {
+      return info.param.name;
+    });
+
 TEST_F(McpHttpServerTest, KeepAliveSupportsSequentialRequestsAndLargeBodies) {
   running_server server(dispatcher);
   test_client client(server.port());
