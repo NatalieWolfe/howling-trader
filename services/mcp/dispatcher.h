@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "services/mcp/resource_handler.h"
 #include "services/mcp/tool_handler.h"
 #include "json/value.h"
 
@@ -49,11 +50,11 @@ struct dispatch_result {
 /**
  * @brief Registry and JSON-RPC 2.0 dispatcher for MCP `2025-03-26`.
  *
- * Thread safety: `register_tool()` is not thread-safe and must complete before
- * concurrent `dispatch()` or `dispatch_request()` calls begin. Once
- * registration is complete, `dispatch()` and `dispatch_request()` are
- * thread-safe provided that all registered `tool_handler` instances are
- * thread-safe.
+ * Thread safety: `register_tool()` and `register_resource()` are not
+ * thread-safe and must complete before concurrent `dispatch()` or
+ * `dispatch_request()` calls begin. Once registration is complete, `dispatch()`
+ * and `dispatch_request()` are thread-safe provided that all registered
+ * `tool_handler` and `resource_handler` instances are thread-safe.
  */
 class mcp_dispatcher {
 public:
@@ -85,6 +86,16 @@ public:
   void register_tool(std::unique_ptr<tool_handler> handler);
 
   /**
+   * @brief Registers a resource handler by its unique URI.
+   *
+   * @param handler The resource handler to take ownership of.
+   *
+   * @throws std::invalid_argument - When `handler` is null, its URI or name is
+   *  empty, or a resource with the same URI is already registered.
+   */
+  void register_resource(std::unique_ptr<resource_handler> handler);
+
+  /**
    * @brief Parses and dispatches a raw JSON-RPC 2.0 payload or batch array.
    */
   [[nodiscard]] dispatch_result dispatch(std::string_view raw_json) const;
@@ -104,10 +115,13 @@ private:
   [[nodiscard]] Json::Value _handle_tools_list() const;
   [[nodiscard]] Json::Value
   _handle_tools_call(const Json::Value& id, const Json::Value& params) const;
+  [[nodiscard]] Json::Value _handle_resources_list() const;
 
   server_info _server_info;
   std::vector<std::unique_ptr<tool_handler>> _tools;
   std::unordered_map<std::string, tool_handler*> _tool_index;
+  std::vector<std::unique_ptr<resource_handler>> _resources;
+  std::unordered_map<std::string, resource_handler*> _resource_index;
 };
 
 } // namespace howling::mcp

@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "services/mcp/resource_handler.h"
 #include "services/mcp/tool_handler.h"
 #include "strings/json.h"
 #include "json/value.h"
@@ -106,6 +107,26 @@ void mcp_dispatcher::register_tool(std::unique_ptr<tool_handler> handler) {
     throw std::invalid_argument("Duplicate tool handler name: " + name);
   }
   _tools.push_back(std::move(handler));
+}
+
+void mcp_dispatcher::register_resource(
+    std::unique_ptr<resource_handler> handler) {
+  if (!handler) {
+    throw std::invalid_argument("Resource handler must not be null.");
+  }
+  const std::string uri(handler->uri());
+  if (uri.empty()) {
+    throw std::invalid_argument("Resource handler URI must not be empty.");
+  }
+  if (handler->name().empty()) {
+    throw std::invalid_argument("Resource handler name must not be empty.");
+  }
+  _resources.reserve(_resources.size() + 1);
+  auto [itr, inserted] = _resource_index.try_emplace(uri, handler.get());
+  if (!inserted) {
+    throw std::invalid_argument("Duplicate resource handler URI: " + uri);
+  }
+  _resources.push_back(std::move(handler));
 }
 
 dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
@@ -212,8 +233,12 @@ dispatch_result mcp_dispatcher::_dispatch_method(
     if (method == "tools/call") {
       return dispatch_result{.response = _handle_tools_call(id, params)};
     }
-    // TODO: #226 - Dispatch resources/list and resources/read to registered
-    // handlers in follow-up PRs.
+    if (method == "resources/list") {
+      return dispatch_result{
+          .response = make_result_response(id, _handle_resources_list())};
+    }
+    // TODO: #226 - Dispatch resources/read to registered handlers in the next
+    // PR.
   } catch (const std::exception& error) {
     return dispatch_result{
         .response =
@@ -298,6 +323,22 @@ Json::Value mcp_dispatcher::_handle_tools_call(
     return make_result_response(
         id, make_tool_call_result("Unknown tool error.", /*is_ok=*/false));
   }
+}
+
+Json::Value mcp_dispatcher::_handle_resources_list() const {
+  Json::Value resources(Json::arrayValue);
+  for (const std::unique_ptr<resource_handler>& handler : _resources) {
+    Json::Value entry(Json::objectValue);
+    entry["uri"] = std::string(handler->uri());
+    entry["name"] = std::string(handler->name());
+    entry["description"] = std::string(handler->description());
+    entry["mimeType"] = std::string(handler->mime_type());
+    resources.append(std::move(entry));
+  }
+
+  Json::Value result(Json::objectValue);
+  result["resources"] = std::move(resources);
+  return result;
 }
 
 } // namespace howling::mcp
