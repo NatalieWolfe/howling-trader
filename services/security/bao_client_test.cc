@@ -10,8 +10,8 @@
 #include "absl/time/time.h"
 #include "functional/retry.h"
 #include "services/security/bao_client.h"
+#include "services/security/bao_server_fake.h"
 #include "services/security/certificate_bundle.h"
-#include "services/security/mock_bao_server.h"
 
 ABSL_DECLARE_FLAG(absl::Duration, bao_secret_retry_timeout);
 
@@ -22,7 +22,7 @@ using ::testing::ThrowsMessage;
 
 TEST(BaoClientWaitForReadyTest, Success) {
   using namespace std::chrono_literals;
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.start();
 
   bao_client client;
@@ -40,7 +40,7 @@ TEST(BaoClientWaitForReadyTest, Timeout) {
 }
 
 TEST(BaoClientGetSecretTest, Success) {
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.start();
 
   bao_client client;
@@ -49,7 +49,7 @@ TEST(BaoClientGetSecretTest, Success) {
 }
 
 TEST(BaoClientGetSecretTest, RetriesOnNotFoundUntilAvailable) {
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_secret_not_found_count(2);
   server.start();
 
@@ -61,7 +61,7 @@ TEST(BaoClientGetSecretTest, RetriesOnNotFoundUntilAvailable) {
 TEST(BaoClientGetSecretTest, ThrowsWhenNotFoundExceedsTimeout) {
   absl::FlagSaver flag_saver;
   absl::SetFlag(&FLAGS_bao_secret_retry_timeout, absl::Milliseconds(50));
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_secret_not_found_count(1000);
   server.start();
 
@@ -76,7 +76,7 @@ TEST(BaoClientGetSecretTest, ThrowsWhenNotFoundExceedsTimeout) {
 }
 
 TEST(BaoClientEncryptTest, Success) {
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.start();
 
   bao_client client;
@@ -85,7 +85,7 @@ TEST(BaoClientEncryptTest, Success) {
 }
 
 TEST(BaoClientDecryptTest, Success) {
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.start();
 
   bao_client client;
@@ -95,7 +95,7 @@ TEST(BaoClientDecryptTest, Success) {
 }
 
 TEST(BaoClientCreateCertificateTest, Success) {
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.start();
 
   bao_client client;
@@ -108,7 +108,7 @@ TEST(BaoClientCreateCertificateTest, Success) {
 }
 
 TEST(BaoClientGetCaCertificateTest, Success) {
-  mock_bao_server server(/*configure_flags=*/true, /*use_ssl=*/false);
+  bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.start();
 
   bao_client client;
