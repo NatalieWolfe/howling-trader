@@ -25,6 +25,13 @@ http://127.0.0.1:8081 {
 }
 
 den.lupine.farm {
+	# Use public resolvers for ACME DNS-01 zone discovery and propagation checks
+	# so Tailscale MagicDNS (which returns NOTIMP for SOA queries on *.ts.net
+	# CNAME targets) does not break certificate issuance.
+	tls {
+		resolvers 1.1.1.1 8.8.8.8
+	}
+
 	# Explicit path-based handle blocks so future service routes (e.g.
 	# /monitoring/*) can be added cleanly alongside OAuth endpoints.
 	handle /status {
