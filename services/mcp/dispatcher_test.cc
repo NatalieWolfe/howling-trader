@@ -1,13 +1,44 @@
 #include "services/mcp/dispatcher.h"
 
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
 
+#include "services/mcp/mock_tool_handler.h"
+#include "services/mcp/tool_handler.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "json/forwards.h"
 #include "json/value.h"
 
 namespace howling::mcp {
 namespace {
+
+using ::testing::_;
+using ::testing::NiceMock;
+using ::testing::Return;
+using ::testing::Throw;
+
+Json::Value make_simple_schema() {
+  Json::Value schema(Json::objectValue);
+  schema["type"] = "object";
+  return schema;
+}
+
+std::unique_ptr<NiceMock<mock_tool_handler>> make_mock_tool(
+    std::string_view name,
+    std::string_view description = "Test tool.",
+    tool_annotations annotations = {}) {
+  auto handler = std::make_unique<NiceMock<mock_tool_handler>>();
+  ON_CALL(*handler, name()).WillByDefault(Return(name));
+  ON_CALL(*handler, description()).WillByDefault(Return(description));
+  ON_CALL(*handler, input_schema()).WillByDefault(Return(make_simple_schema()));
+  ON_CALL(*handler, annotations()).WillByDefault(Return(annotations));
+  ON_CALL(*handler, call(_)).WillByDefault(Return(tool_result::ok("ok")));
+  return handler;
+}
 
 class McpDispatcherTest : public ::testing::Test {
 protected:
@@ -120,14 +151,55 @@ TEST_F(McpDispatcherTest, BatchRequestsSupportMixedNotificationsAndErrors) {
   }
 }
 
-TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
-  const dispatch_result tools_list =
-      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
-  ASSERT_TRUE(tools_list.has_response());
-  EXPECT_EQ(
-      (*tools_list.response)["error"]["code"].asInt(),
-      JSONRPC_METHOD_NOT_FOUND);
+TEST_F(
+    McpDispatcherTest,
+    ToolsListReturnsRegisteredMetadataAndOmitsEmptyAnnotations) {
+  tool_annotations annotations;
+  annotations.read_only_hint = true;
+  annotations.destructive_hint = false;
+  annotations.idempotent_hint = true;
+  annotations.open_world_hint = false;
 
+  dispatcher.register_tool(
+      make_mock_tool("echo", "Echoes input text.", annotations));
+  dispatcher.register_tool(
+      make_mock_tool("plain", "Tool without annotations."));
+
+  const dispatch_result result =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
+
+  ASSERT_TRUE(result.has_response());
+  const Json::Value& tools = (*result.response)["result"]["tools"];
+  ASSERT_EQ(tools.size(), 2u);
+  EXPECT_EQ(tools[0]["name"].asString(), "echo");
+  EXPECT_EQ(tools[0]["description"].asString(), "Echoes input text.");
+  EXPECT_EQ(tools[0]["inputSchema"]["type"].asString(), "object");
+  ASSERT_TRUE(tools[0].isMember("annotations"));
+  EXPECT_TRUE(tools[0]["annotations"]["readOnlyHint"].asBool());
+  EXPECT_FALSE(tools[0]["annotations"]["destructiveHint"].asBool());
+  EXPECT_TRUE(tools[0]["annotations"]["idempotentHint"].asBool());
+  EXPECT_FALSE(tools[0]["annotations"]["openWorldHint"].asBool());
+
+  EXPECT_EQ(tools[1]["name"].asString(), "plain");
+  EXPECT_FALSE(tools[1].isMember("annotations"));
+}
+
+TEST_F(McpDispatcherTest, ToolsListCatchesHandlerExceptions) {
+  auto handler = make_mock_tool("broken_schema", "Throws on schema.");
+  ON_CALL(*handler, input_schema())
+      .WillByDefault(Throw(std::runtime_error("schema failure")));
+  dispatcher.register_tool(std::move(handler));
+
+  const dispatch_result result =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":20,"method":"tools/list"})");
+  ASSERT_TRUE(result.has_response());
+  EXPECT_EQ(
+      (*result.response)["error"]["code"].asInt(), JSONRPC_INTERNAL_ERROR);
+  EXPECT_EQ(
+      (*result.response)["error"]["message"].asString(), "schema failure");
+}
+
+TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
   const dispatch_result tools_call = dispatcher.dispatch(R"json({
     "jsonrpc": "2.0",
     "id": 2,
@@ -218,6 +290,17 @@ TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
       std::invalid_argument);
   EXPECT_THROW(
       mcp_dispatcher(server_info{.name = "server", .version = ""}),
+      std::invalid_argument);
+
+  EXPECT_THROW(dispatcher.register_tool(nullptr), std::invalid_argument);
+
+  EXPECT_THROW(
+      dispatcher.register_tool(make_mock_tool("", "Missing name.")),
+      std::invalid_argument);
+
+  dispatcher.register_tool(make_mock_tool("duplicate_tool", "First."));
+  EXPECT_THROW(
+      dispatcher.register_tool(make_mock_tool("duplicate_tool", "Second.")),
       std::invalid_argument);
 }
 
