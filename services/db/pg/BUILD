@@ -1,0 +1,18 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+cc_library(
+    name = "types",
+    srcs = ["types.cc"],
+    hdrs = ["types.h"],
+    deps = ["@abseil-cpp//absl/strings"],
+)
+
+cc_test(
+    name = "types_test",
+    size = "small",
+    srcs = ["types_test.cc"],
+    deps = [
+        ":types",
+        "@googletest//:gtest_main",
+    ],
+)
