@@ -1,0 +1,87 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "json/value.h"
+
+namespace howling::mcp {
+
+inline constexpr std::string_view MCP_PROTOCOL_VERSION = "2025-03-26";
+
+// Standard JSON-RPC 2.0 error codes defined in Section 5.1 of the
+// specification: https://www.jsonrpc.org/specification#error_object
+inline constexpr int JSONRPC_PARSE_ERROR = -32700;
+inline constexpr int JSONRPC_INVALID_REQUEST = -32600;
+inline constexpr int JSONRPC_METHOD_NOT_FOUND = -32601;
+inline constexpr int JSONRPC_INVALID_PARAMS = -32602;
+inline constexpr int JSONRPC_INTERNAL_ERROR = -32603;
+
+/**
+ * @brief Metadata reported in the MCP `initialize` response.
+ */
+struct server_info {
+  std::string name;
+  std::string version;
+};
+
+/**
+ * @brief Outcome of dispatching a JSON-RPC 2.0 message.
+ *
+ * When `response` is `std::nullopt`, no JSON-RPC response body should be sent
+ * (for example, notifications or client responses).
+ */
+struct dispatch_result {
+  std::optional<Json::Value> response;
+
+  /**
+   * @brief Returns true when a JSON-RPC response payload should be sent.
+   */
+  [[nodiscard]] bool has_response() const { return response.has_value(); }
+};
+
+/**
+ * @brief Registry and JSON-RPC 2.0 dispatcher for MCP `2025-03-26`.
+ *
+ * Thread safety: `dispatch()` and `dispatch_request()` are thread-safe.
+ */
+class mcp_dispatcher {
+public:
+  /**
+   * @brief Constructs a dispatcher with the given server identity.
+   *
+   * @param info
+   *  Server name and version reported during `initialize`. Both fields must be
+   *  non-empty.
+   *
+   * @throws std::invalid_argument - When `info.name` or `info.version` is
+   * empty.
+   */
+  explicit mcp_dispatcher(server_info info);
+
+  mcp_dispatcher(const mcp_dispatcher&) = delete;
+  mcp_dispatcher& operator=(const mcp_dispatcher&) = delete;
+  mcp_dispatcher(mcp_dispatcher&&) = default;
+  mcp_dispatcher& operator=(mcp_dispatcher&&) = default;
+
+  /**
+   * @brief Parses and dispatches a raw JSON-RPC 2.0 payload.
+   */
+  [[nodiscard]] dispatch_result dispatch(std::string_view raw_json) const;
+
+  /**
+   * @brief Dispatches a single parsed JSON-RPC 2.0 message object.
+   */
+  [[nodiscard]] dispatch_result
+  dispatch_request(const Json::Value& request) const;
+
+private:
+  [[nodiscard]] dispatch_result
+  _dispatch_method(const Json::Value& id, std::string_view method) const;
+  [[nodiscard]] Json::Value _handle_initialize() const;
+
+  server_info _server_info;
+};
+
+} // namespace howling::mcp

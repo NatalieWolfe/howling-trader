@@ -1,0 +1,188 @@
+#include "services/mcp/dispatcher.h"
+
+#include <exception>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "strings/json.h"
+#include "json/value.h"
+
+namespace howling::mcp {
+namespace {
+
+const Json::Value& null_json_value() {
+  static const Json::Value VALUE(Json::nullValue);
+  return VALUE;
+}
+
+const Json::Value& empty_json_object() {
+  static const Json::Value VALUE(Json::objectValue);
+  return VALUE;
+}
+
+Json::Value make_result_response(const Json::Value& id, Json::Value result) {
+  Json::Value response(Json::objectValue);
+  response["jsonrpc"] = "2.0";
+  response["id"] = id;
+  response["result"] = std::move(result);
+  return response;
+}
+
+Json::Value make_error_response(
+    const Json::Value& id,
+    int code,
+    std::string_view message,
+    std::optional<Json::Value> data = std::nullopt) {
+  Json::Value error(Json::objectValue);
+  error["code"] = code;
+  error["message"] = std::string(message);
+  if (data) error["data"] = std::move(*data);
+
+  Json::Value response(Json::objectValue);
+  response["jsonrpc"] = "2.0";
+  response["id"] = id;
+  response["error"] = std::move(error);
+  return response;
+}
+
+bool is_valid_jsonrpc_id(const Json::Value& id) {
+  return !id.isBool() && (id.isString() || id.isIntegral() || id.isNull());
+}
+
+// Returns true if the message is a valid JSON-RPC 2.0 response object sent by a
+// client (has "id", no "method", and exactly one of "result" or "error"). Per
+// the MCP 2025-03-26 Streamable HTTP specification, client responses are
+// accepted with no response body (HTTP 202 Accepted).
+bool is_client_response(const Json::Value& request, bool has_id) {
+  return has_id && !request.isMember("method") &&
+      (request.isMember("result") != request.isMember("error"));
+}
+
+} // namespace
+
+mcp_dispatcher::mcp_dispatcher(server_info info)
+    : _server_info(std::move(info)) {
+  if (_server_info.name.empty()) {
+    throw std::invalid_argument("Server name must not be empty.");
+  }
+  if (_server_info.version.empty()) {
+    throw std::invalid_argument("Server version must not be empty.");
+  }
+}
+
+dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
+  Json::Value parsed;
+  try {
+    parsed = to_json(raw_json);
+  } catch (const std::exception& error) {
+    return dispatch_result{
+        .response = make_error_response(
+            Json::nullValue, JSONRPC_PARSE_ERROR, error.what())};
+  }
+
+  return dispatch_request(parsed);
+}
+
+dispatch_result
+mcp_dispatcher::dispatch_request(const Json::Value& request) const {
+  if (!request.isObject()) {
+    return dispatch_result{
+        .response = make_error_response(
+            Json::nullValue,
+            JSONRPC_INVALID_REQUEST,
+            "Request must be a JSON object.")};
+  }
+
+  const bool has_id = request.isMember("id");
+  const Json::Value& id = has_id ? request["id"] : null_json_value();
+  if (has_id && !is_valid_jsonrpc_id(id)) {
+    return dispatch_result{
+        .response = make_error_response(
+            Json::nullValue,
+            JSONRPC_INVALID_REQUEST,
+            "Request id must be a string, integer, or null.")};
+  }
+
+  if (!request.isMember("jsonrpc") || !request["jsonrpc"].isString() ||
+      request["jsonrpc"].asString() != "2.0") {
+    return dispatch_result{
+        .response = make_error_response(
+            id, JSONRPC_INVALID_REQUEST, "Field 'jsonrpc' must be \"2.0\".")};
+  }
+
+  // Returning an empty dispatch_result signals "accepted with no response body"
+  // (HTTP 202 Accepted) for client responses and notifications.
+  if (is_client_response(request, has_id)) return dispatch_result{};
+
+  if (!request.isMember("method") || !request["method"].isString()) {
+    return dispatch_result{
+        .response = make_error_response(
+            id, JSONRPC_INVALID_REQUEST, "Field 'method' must be a string.")};
+  }
+
+  // Any valid JSON-RPC 2.0 message without an "id" member is a notification.
+  if (!has_id) return dispatch_result{};
+
+  const Json::Value& params =
+      (request.isMember("params") && !request["params"].isNull())
+      ? request["params"]
+      : empty_json_object();
+  if (!params.isObject()) {
+    return dispatch_result{
+        .response = make_error_response(
+            id, JSONRPC_INVALID_PARAMS, "Field 'params' must be an object.")};
+  }
+
+  return _dispatch_method(id, request["method"].asString());
+}
+
+dispatch_result mcp_dispatcher::_dispatch_method(
+    const Json::Value& id, std::string_view method) const {
+  try {
+    if (method == "initialize") {
+      return dispatch_result{
+          .response = make_result_response(id, _handle_initialize())};
+    }
+    if (method == "ping") {
+      return dispatch_result{
+          .response = make_result_response(id, Json::Value(Json::objectValue))};
+    }
+    // TODO: #226 - Dispatch tools/list, tools/call, resources/list, and
+    // resources/read to registered handlers in follow-up PRs.
+  } catch (const std::exception& error) {
+    return dispatch_result{
+        .response =
+            make_error_response(id, JSONRPC_INTERNAL_ERROR, error.what())};
+  } catch (...) {
+    return dispatch_result{
+        .response = make_error_response(
+            id, JSONRPC_INTERNAL_ERROR, "Internal server error.")};
+  }
+
+  return dispatch_result{
+      .response = make_error_response(
+          id,
+          JSONRPC_METHOD_NOT_FOUND,
+          "Method not found: " + std::string(method))};
+}
+
+Json::Value mcp_dispatcher::_handle_initialize() const {
+  Json::Value capabilities(Json::objectValue);
+  capabilities["tools"] = Json::Value(Json::objectValue);
+  capabilities["resources"] = Json::Value(Json::objectValue);
+
+  Json::Value info(Json::objectValue);
+  info["name"] = _server_info.name;
+  info["version"] = _server_info.version;
+
+  Json::Value result(Json::objectValue);
+  result["protocolVersion"] = std::string(MCP_PROTOCOL_VERSION);
+  result["capabilities"] = std::move(capabilities);
+  result["serverInfo"] = std::move(info);
+  return result;
+}
+
+} // namespace howling::mcp

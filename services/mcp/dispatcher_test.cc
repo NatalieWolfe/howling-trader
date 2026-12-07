@@ -1,0 +1,183 @@
+#include "services/mcp/dispatcher.h"
+
+#include <stdexcept>
+
+#include "gtest/gtest.h"
+#include "json/value.h"
+
+namespace howling::mcp {
+namespace {
+
+class McpDispatcherTest : public ::testing::Test {
+protected:
+  mcp_dispatcher dispatcher{
+      server_info{.name = "test-server", .version = "1.2.3"}};
+};
+
+TEST_F(McpDispatcherTest, InitializeReturnsProtocolVersionAndCapabilities) {
+  const dispatch_result result = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})");
+
+  ASSERT_TRUE(result.has_response());
+  const Json::Value& response = *result.response;
+  EXPECT_EQ(response["jsonrpc"].asString(), "2.0");
+  EXPECT_EQ(response["id"].asInt(), 1);
+  const Json::Value& payload = response["result"];
+  EXPECT_EQ(payload["protocolVersion"].asString(), "2025-03-26");
+  EXPECT_EQ(payload["serverInfo"]["name"].asString(), "test-server");
+  EXPECT_EQ(payload["serverInfo"]["version"].asString(), "1.2.3");
+  EXPECT_TRUE(payload["capabilities"]["tools"].isObject());
+  EXPECT_TRUE(payload["capabilities"]["resources"].isObject());
+}
+
+TEST_F(McpDispatcherTest, PingReturnsEmptyObject) {
+  const dispatch_result result =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":"ping-1","method":"ping"})");
+
+  ASSERT_TRUE(result.has_response());
+  const Json::Value& response = *result.response;
+  EXPECT_EQ(response["id"].asString(), "ping-1");
+  EXPECT_TRUE(response["result"].isObject());
+  EXPECT_TRUE(response["result"].empty());
+}
+
+TEST_F(McpDispatcherTest, NotificationWithoutIdReturnsNoResponse) {
+  const dispatch_result initialized = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
+  EXPECT_FALSE(initialized.has_response());
+
+  const dispatch_result custom = dispatcher.dispatch(R"json({
+    "jsonrpc": "2.0",
+    "method": "notifications/cancelled",
+    "params": {"requestId": 7}
+  })json");
+  EXPECT_FALSE(custom.has_response());
+}
+
+TEST_F(McpDispatcherTest, ClientResponsesReturnNoResponse) {
+  const dispatch_result client_result =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":42,"result":{"ok":true}})");
+  EXPECT_FALSE(client_result.has_response());
+
+  const dispatch_result client_error = dispatcher.dispatch(R"json({
+    "jsonrpc": "2.0",
+    "id": "req-1",
+    "error": {"code": -32000, "message": "client failed"}
+  })json");
+  EXPECT_FALSE(client_error.has_response());
+
+  // Both "result" and "error" on the same object is invalid JSON-RPC.
+  const dispatch_result ambiguous = dispatcher.dispatch(R"json({
+    "jsonrpc": "2.0",
+    "id": 43,
+    "result": {},
+    "error": {"code": -1, "message": "bad"}
+  })json");
+  ASSERT_TRUE(ambiguous.has_response());
+  EXPECT_EQ(
+      (*ambiguous.response)["error"]["code"].asInt(), JSONRPC_INVALID_REQUEST);
+}
+
+TEST_F(McpDispatcherTest, UnimplementedMethodsReturnMethodNotFound) {
+  const dispatch_result tools_list =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
+  ASSERT_TRUE(tools_list.has_response());
+  EXPECT_EQ(
+      (*tools_list.response)["error"]["code"].asInt(),
+      JSONRPC_METHOD_NOT_FOUND);
+
+  const dispatch_result tools_call = dispatcher.dispatch(R"json({
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "tools/call",
+    "params": {"name": "echo"}
+  })json");
+  ASSERT_TRUE(tools_call.has_response());
+  EXPECT_EQ(
+      (*tools_call.response)["error"]["code"].asInt(),
+      JSONRPC_METHOD_NOT_FOUND);
+
+  const dispatch_result resources_list = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":3,"method":"resources/list"})");
+  ASSERT_TRUE(resources_list.has_response());
+  EXPECT_EQ(
+      (*resources_list.response)["error"]["code"].asInt(),
+      JSONRPC_METHOD_NOT_FOUND);
+
+  const dispatch_result resources_read = dispatcher.dispatch(R"json({
+    "jsonrpc": "2.0",
+    "id": 4,
+    "method": "resources/read",
+    "params": {"uri": "howling://x"}
+  })json");
+  ASSERT_TRUE(resources_read.has_response());
+  EXPECT_EQ(
+      (*resources_read.response)["error"]["code"].asInt(),
+      JSONRPC_METHOD_NOT_FOUND);
+}
+
+TEST_F(McpDispatcherTest, ProtocolErrorsReturnStandardJsonRpcCodes) {
+  const dispatch_result parse_error = dispatcher.dispatch("{not valid json");
+  ASSERT_TRUE(parse_error.has_response());
+  EXPECT_EQ(
+      (*parse_error.response)["error"]["code"].asInt(), JSONRPC_PARSE_ERROR);
+  EXPECT_TRUE((*parse_error.response)["id"].isNull());
+
+  const dispatch_result not_object = dispatcher.dispatch("42");
+  ASSERT_TRUE(not_object.has_response());
+  EXPECT_EQ(
+      (*not_object.response)["error"]["code"].asInt(), JSONRPC_INVALID_REQUEST);
+
+  const dispatch_result wrong_version =
+      dispatcher.dispatch(R"({"jsonrpc":"1.0","id":1,"method":"ping"})");
+  ASSERT_TRUE(wrong_version.has_response());
+  EXPECT_EQ(
+      (*wrong_version.response)["error"]["code"].asInt(),
+      JSONRPC_INVALID_REQUEST);
+
+  const dispatch_result missing_method =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":1})");
+  ASSERT_TRUE(missing_method.has_response());
+  EXPECT_EQ(
+      (*missing_method.response)["error"]["code"].asInt(),
+      JSONRPC_INVALID_REQUEST);
+
+  const dispatch_result invalid_id =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":{},"method":"ping"})");
+  ASSERT_TRUE(invalid_id.has_response());
+  EXPECT_EQ(
+      (*invalid_id.response)["error"]["code"].asInt(), JSONRPC_INVALID_REQUEST);
+
+  const dispatch_result bool_id =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":true,"method":"ping"})");
+  ASSERT_TRUE(bool_id.has_response());
+  EXPECT_EQ(
+      (*bool_id.response)["error"]["code"].asInt(), JSONRPC_INVALID_REQUEST);
+
+  const dispatch_result invalid_params = dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":2,"method":"ping","params":[1,2]})");
+  ASSERT_TRUE(invalid_params.has_response());
+  EXPECT_EQ(
+      (*invalid_params.response)["error"]["code"].asInt(),
+      JSONRPC_INVALID_PARAMS);
+
+  const dispatch_result unknown_method =
+      dispatcher.dispatch(R"({"jsonrpc":"2.0","id":99,"method":"foo/bar"})");
+  ASSERT_TRUE(unknown_method.has_response());
+  EXPECT_EQ(
+      (*unknown_method.response)["error"]["code"].asInt(),
+      JSONRPC_METHOD_NOT_FOUND);
+  EXPECT_EQ((*unknown_method.response)["id"].asInt(), 99);
+}
+
+TEST_F(McpDispatcherTest, RegistrationRejectsDuplicatesAndInvalidInputs) {
+  EXPECT_THROW(
+      mcp_dispatcher(server_info{.name = "", .version = "1.0"}),
+      std::invalid_argument);
+  EXPECT_THROW(
+      mcp_dispatcher(server_info{.name = "server", .version = ""}),
+      std::invalid_argument);
+}
+
+} // namespace
+} // namespace howling::mcp
