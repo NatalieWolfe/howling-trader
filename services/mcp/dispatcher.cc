@@ -63,6 +63,23 @@ bool is_client_response(const Json::Value& request, bool has_id) {
       (request.isMember("result") != request.isMember("error"));
 }
 
+// Wraps a text tool result in an MCP CallToolResult payload. Only text content
+// items are currently emitted (MCP also defines image, audio, and embedded
+// resource content items, which are not yet needed).
+Json::Value make_tool_call_result(std::string_view text, bool is_ok) {
+  Json::Value text_item(Json::objectValue);
+  text_item["type"] = "text";
+  text_item["text"] = std::string(text);
+
+  Json::Value content(Json::arrayValue);
+  content.append(std::move(text_item));
+
+  Json::Value result(Json::objectValue);
+  result["content"] = std::move(content);
+  result["isError"] = !is_ok;
+  return result;
+}
+
 } // namespace
 
 mcp_dispatcher::mcp_dispatcher(server_info info)
@@ -172,11 +189,13 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
             id, JSONRPC_INVALID_PARAMS, "Field 'params' must be an object.")};
   }
 
-  return _dispatch_method(id, request["method"].asString());
+  return _dispatch_method(id, request["method"].asString(), params);
 }
 
 dispatch_result mcp_dispatcher::_dispatch_method(
-    const Json::Value& id, std::string_view method) const {
+    const Json::Value& id,
+    std::string_view method,
+    const Json::Value& params) const {
   try {
     if (method == "initialize") {
       return dispatch_result{
@@ -190,8 +209,11 @@ dispatch_result mcp_dispatcher::_dispatch_method(
       return dispatch_result{
           .response = make_result_response(id, _handle_tools_list())};
     }
-    // TODO: #226 - Dispatch tools/call, resources/list, and resources/read to
-    // registered handlers in follow-up PRs.
+    if (method == "tools/call") {
+      return dispatch_result{.response = _handle_tools_call(id, params)};
+    }
+    // TODO: #226 - Dispatch resources/list and resources/read to registered
+    // handlers in follow-up PRs.
   } catch (const std::exception& error) {
     return dispatch_result{
         .response =
@@ -240,6 +262,42 @@ Json::Value mcp_dispatcher::_handle_tools_list() const {
   Json::Value result(Json::objectValue);
   result["tools"] = std::move(tools);
   return result;
+}
+
+Json::Value mcp_dispatcher::_handle_tools_call(
+    const Json::Value& id, const Json::Value& params) const {
+  if (!params.isMember("name") || !params["name"].isString()) {
+    return make_error_response(
+        id, JSONRPC_INVALID_PARAMS, "Missing or invalid tool 'name'.");
+  }
+
+  const std::string tool_name = params["name"].asString();
+  auto itr = _tool_index.find(tool_name);
+  if (itr == _tool_index.end()) {
+    return make_error_response(
+        id, JSONRPC_INVALID_PARAMS, "Unknown tool: " + tool_name);
+  }
+
+  const Json::Value& arguments =
+      (params.isMember("arguments") && !params["arguments"].isNull())
+      ? params["arguments"]
+      : empty_json_object();
+  if (!arguments.isObject()) {
+    return make_error_response(
+        id, JSONRPC_INVALID_PARAMS, "Tool 'arguments' must be an object.");
+  }
+
+  try {
+    const tool_result result = itr->second->call(arguments);
+    return make_result_response(
+        id, make_tool_call_result(result.text, result.is_ok));
+  } catch (const std::exception& error) {
+    return make_result_response(
+        id, make_tool_call_result(error.what(), /*is_ok=*/false));
+  } catch (...) {
+    return make_result_response(
+        id, make_tool_call_result("Unknown tool error.", /*is_ok=*/false));
+  }
 }
 
 } // namespace howling::mcp
