@@ -10,13 +10,13 @@
 
 namespace howling::oauth {
 
-class mock_telegram_server {
+class telegram_server_fake {
 public:
   static constexpr std::string_view BOT_TOKEN = "test_bot_token";
   static constexpr std::string_view CHAT_ID = "test_chat_id";
 
-  explicit mock_telegram_server(bool configure_flags = true);
-  ~mock_telegram_server();
+  explicit telegram_server_fake(bool configure_flags = true);
+  ~telegram_server_fake();
 
   void start();
 

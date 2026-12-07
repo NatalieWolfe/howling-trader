@@ -13,9 +13,9 @@
 #include "grpcpp/support/status.h"
 #include "services/db/schema/auth_token.h"
 #include "services/mock_database.h"
-#include "services/oauth/mock_telegram_server.h"
 #include "services/oauth/proto/auth_service.grpc.pb.h"
 #include "services/oauth/proto/auth_service.pb.h"
+#include "services/oauth/telegram_server_fake.h"
 #include "gtest/gtest.h"
 
 namespace howling {
@@ -67,7 +67,7 @@ TEST_F(AuthServiceTest, RequestLoginSkipsIfNotifiedRecently) {
 }
 
 TEST_F(AuthServiceTest, RequestLoginDispatchesNotificationOnFirstAttempt) {
-  oauth::mock_telegram_server telegram_server;
+  oauth::telegram_server_fake telegram_server;
   telegram_server.start();
 
   LoginRequest request;
