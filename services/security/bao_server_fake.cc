@@ -1,4 +1,4 @@
-#include "services/security/mock_bao_server.h"
+#include "services/security/bao_server_fake.h"
 
 #include <string>
 #include <thread>
@@ -69,7 +69,7 @@ void handle_request(
   } else {
     res.body() = absl::StrCat(
         "{\"auth\": {\"client_token\": \"",
-        mock_bao_server::CLIENT_TOKEN,
+        bao_server_fake::CLIENT_TOKEN,
         "\"}}");
   }
 
@@ -86,7 +86,7 @@ void handle_request(
 
 } // namespace
 
-mock_bao_server::mock_bao_server(bool configure_flags, bool use_ssl)
+bao_server_fake::bao_server_fake(bool configure_flags, bool use_ssl)
     : _acceptor(_ioc, {asio::ip::make_address("127.0.0.1"), 0}),
       _ssl_ctx(ssl::context::tlsv12_server), _use_ssl(use_ssl) {
   _port = _acceptor.local_endpoint().port();
@@ -104,7 +104,7 @@ mock_bao_server::mock_bao_server(bool configure_flags, bool use_ssl)
   }
 }
 
-mock_bao_server::~mock_bao_server() {
+bao_server_fake::~bao_server_fake() {
   _stopped.store(true);
   beast::error_code ec;
   _acceptor.cancel(ec);
@@ -114,7 +114,7 @@ mock_bao_server::~mock_bao_server() {
   if (_server_thread.joinable()) _server_thread.join();
 }
 
-void mock_bao_server::start() {
+void bao_server_fake::start() {
   _server_thread = std::thread([this]() {
     try {
       while (!_stopped.load()) {

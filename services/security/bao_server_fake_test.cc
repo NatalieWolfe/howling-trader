@@ -1,4 +1,4 @@
-#include "services/security/mock_bao_server.h"
+#include "services/security/bao_server_fake.h"
 
 #include "boost/asio/buffer.hpp"
 #include "boost/asio/io_context.hpp"
@@ -18,12 +18,12 @@ namespace {
 
 using ::testing::HasSubstr;
 
-TEST(MockBaoServerTest, InitializesAndCompletesVerifiedTlsHandshake) {
+TEST(BaoServerFakeTest, InitializesAndCompletesVerifiedTlsHandshake) {
   namespace asio = ::boost::asio;
   namespace beast = ::boost::beast;
   namespace http = ::boost::beast::http;
 
-  mock_bao_server server(/*configure_flags=*/false, /*use_ssl=*/true);
+  bao_server_fake server(/*configure_flags=*/false, /*use_ssl=*/true);
   ASSERT_FALSE(server.ca_cert_pem().empty());
   server.start();
 

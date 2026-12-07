@@ -11,12 +11,12 @@
 
 namespace howling::security {
 
-class mock_bao_server {
+class bao_server_fake {
 public:
   static constexpr std::string_view CLIENT_TOKEN = "test_client_token";
 
-  explicit mock_bao_server(bool configure_flags = true, bool use_ssl = true);
-  ~mock_bao_server();
+  explicit bao_server_fake(bool configure_flags = true, bool use_ssl = true);
+  ~bao_server_fake();
 
   void start();
   void set_secret_not_found_count(int count) {

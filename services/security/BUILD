@@ -31,8 +31,8 @@ cc_test(
     srcs = ["bao_client_test.cc"],
     deps = [
         ":bao_client",
+        ":bao_server_fake",
         ":certificate_bundle",
-        ":mock_bao_server",
         "//functional:retry",
         "//strings:json",
         "@abseil-cpp//absl/flags:flag",
@@ -43,10 +43,10 @@ cc_test(
 )
 
 cc_library(
-    name = "mock_bao_server",
+    name = "bao_server_fake",
     testonly = True,
-    srcs = ["mock_bao_server.cc"],
-    hdrs = ["mock_bao_server.h"],
+    srcs = ["bao_server_fake.cc"],
+    hdrs = ["bao_server_fake.h"],
     visibility = ["//visibility:public"],
     deps = [
         ":bao_client",
@@ -59,11 +59,11 @@ cc_library(
 )
 
 cc_test(
-    name = "mock_bao_server_test",
+    name = "bao_server_fake_test",
     size = "small",
-    srcs = ["mock_bao_server_test.cc"],
+    srcs = ["bao_server_fake_test.cc"],
     deps = [
-        ":mock_bao_server",
+        ":bao_server_fake",
         "@boost.asio",
         "@boost.beast",
         "@googletest//:gtest_main",
