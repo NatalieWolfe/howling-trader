@@ -34,6 +34,48 @@ evp_pkey_ptr generate_ec_pkey() {
   return pkey;
 }
 
+void add_basic_constraints(X509* x509) {
+  std::unique_ptr<BASIC_CONSTRAINTS, decltype(&BASIC_CONSTRAINTS_free)>
+      basic_constraints{BASIC_CONSTRAINTS_new(), &BASIC_CONSTRAINTS_free};
+  if (!basic_constraints) {
+    throw std::runtime_error("Failed to allocate Basic Constraints.");
+  }
+  basic_constraints->ca = 1;
+  if (X509_add1_ext_i2d(
+          x509,
+          NID_basic_constraints,
+          basic_constraints.get(),
+          /*crit=*/1,
+          /*flags=*/0) != 1) {
+    throw std::runtime_error("Failed to add Basic Constraints extension.");
+  }
+}
+
+void add_subject_alt_names(X509* x509) {
+  X509V3_CTX extension_context{};
+  // Both issuer and subject are x509 because the certificate is self-signed.
+  X509V3_set_ctx(
+      &extension_context,
+      /*issuer=*/x509,
+      /*subject=*/x509,
+      /*req=*/nullptr,
+      /*crl=*/nullptr,
+      /*flags=*/0);
+  X509V3_set_ctx_nodb(&extension_context);
+  std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> san_extension{
+      X509V3_EXT_nconf_nid(
+          /*conf=*/nullptr,
+          &extension_context,
+          NID_subject_alt_name,
+          "DNS:localhost,IP:127.0.0.1"),
+      &X509_EXTENSION_free};
+  if (!san_extension ||
+      X509_add_ext(x509, san_extension.get(), /*loc=*/-1) != 1) {
+    throw std::runtime_error(
+        "Failed to add Subject Alternative Name extension.");
+  }
+}
+
 x509_ptr create_self_signed_x509(EVP_PKEY* pkey) {
   x509_ptr x509{X509_new(), &X509_free};
   if (!x509) {
@@ -56,20 +98,8 @@ x509_ptr create_self_signed_x509(EVP_PKEY* pkey) {
       0);
   X509_set_issuer_name(x509.get(), subject_name);
 
-  std::unique_ptr<BASIC_CONSTRAINTS, decltype(&BASIC_CONSTRAINTS_free)>
-      basic_constraints{BASIC_CONSTRAINTS_new(), &BASIC_CONSTRAINTS_free};
-  if (!basic_constraints) {
-    throw std::runtime_error("Failed to allocate Basic Constraints.");
-  }
-  basic_constraints->ca = 1;
-  if (X509_add1_ext_i2d(
-          x509.get(),
-          NID_basic_constraints,
-          basic_constraints.get(),
-          /*crit=*/1,
-          /*flags=*/0) != 1) {
-    throw std::runtime_error("Failed to add Basic Constraints extension.");
-  }
+  add_basic_constraints(x509.get());
+  add_subject_alt_names(x509.get());
 
   if (X509_sign(x509.get(), pkey, EVP_sha256()) == 0) {
     throw std::runtime_error("Failed to sign test X509 certificate.");
@@ -79,7 +109,7 @@ x509_ptr create_self_signed_x509(EVP_PKEY* pkey) {
 
 } // namespace
 
-self_signed_cert generate_self_signed_cert() {
+self_signed_cert make_self_signed_cert() {
   evp_pkey_ptr pkey = generate_ec_pkey();
   x509_ptr x509 = create_self_signed_x509(pkey.get());
 
