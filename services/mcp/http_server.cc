@@ -3,11 +3,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -30,6 +32,7 @@
 #include "boost/beast/http/read.hpp"
 #include "boost/beast/http/status.hpp"
 #include "boost/beast/http/string_body.hpp"
+#include "boost/beast/http/verb.hpp"
 #include "boost/beast/http/write.hpp"
 
 namespace howling::mcp {
@@ -41,6 +44,13 @@ namespace http = ::boost::beast::http;
 
 using http_response = http::response<http::string_body>;
 using http_request = http::request<http::string_body>;
+
+std::string_view extract_request_path(std::string_view target) {
+  const std::size_t query_position = target.find('?');
+  return query_position == std::string_view::npos
+      ? target
+      : target.substr(0, query_position);
+}
 
 http_response make_json_response(
     http::status status,
@@ -102,6 +112,11 @@ struct mcp_http_server::implementation :
   void unregister_session(http_session* session) {
     std::lock_guard<std::mutex> lock(state_mutex);
     active_sessions.erase(session);
+  }
+
+  std::size_t active_session_count() {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    return active_sessions.size();
   }
 
   void do_accept();
@@ -176,13 +191,56 @@ private:
   }
 
   void _handle_request(http_request request) {
-    // TODO: #226 - Implement GET /status, Origin/Accept validation, and POST
-    // /mcp dispatch in follow-up PRs.
+    const unsigned int version = request.version();
+    const bool keep_alive = request.keep_alive();
+    const std::string_view path = extract_request_path(request.target());
+
+    if (path == "/status") {
+      _handle_status_request(request);
+      return;
+    }
+
+    if (path == "/mcp") {
+      // TODO: #226 - Add Origin/Accept validation and POST /mcp dispatch in
+      // follow-up PRs.
+      _write_response(make_json_response(
+          http::status::not_implemented,
+          version,
+          keep_alive,
+          R"({"error":"Not implemented"})"));
+      return;
+    }
+
     _write_response(make_json_response(
-        http::status::not_implemented,
-        request.version(),
-        request.keep_alive(),
-        R"({"error":"Not implemented"})"));
+        http::status::not_found,
+        version,
+        keep_alive,
+        R"({"error":"Not found"})"));
+  }
+
+  void _handle_status_request(const http_request& request) {
+    const unsigned int version = request.version();
+    const bool keep_alive = request.keep_alive();
+    if (request.method() != http::verb::get) {
+      http_response response = make_json_response(
+          http::status::method_not_allowed,
+          version,
+          keep_alive,
+          R"({"error":"Method not allowed"})");
+      response.set(http::field::allow, "GET");
+      _write_response(std::move(response));
+      return;
+    }
+
+    // Handle health checks directly on the I/O strand without touching the
+    // worker thread pool.
+    _write_response(make_json_response(
+        http::status::ok,
+        version,
+        keep_alive,
+        std::format(
+            R"({{"status":"ok","active_sessions":{}}})",
+            _server->active_session_count())));
   }
 
   void _write_response(http_response response) {
