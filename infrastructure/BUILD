@@ -7,9 +7,8 @@ package_group(
 )
 
 exports_files([
-    ".dockerignore",
     "Caddyfile",
-    "caddy.Dockerfile",
+    "caddy/Dockerfile",
     "containers.bzl",
     "docker-compose.yml",
     "multirun.bzl",
@@ -19,9 +18,8 @@ sh_binary(
     name = "compose-up",
     srcs = ["local-up.sh"],
     data = [
-        ".dockerignore",
         "Caddyfile",
-        "caddy.Dockerfile",
+        "caddy/Dockerfile",
         "docker-compose.yml",
         "//grafana:dashboards",
         "//grafana:provisioning",
@@ -32,9 +30,8 @@ sh_binary(
     name = "compose-run",
     srcs = ["local-run.sh"],
     data = [
-        ".dockerignore",
         "Caddyfile",
-        "caddy.Dockerfile",
+        "caddy/Dockerfile",
         "docker-compose.yml",
         "//grafana:dashboards",
         "//grafana:provisioning",

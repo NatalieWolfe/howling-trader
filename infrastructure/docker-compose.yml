@@ -137,8 +137,7 @@ services:
 
   gateway:
     build:
-      context: .
-      dockerfile: caddy.Dockerfile
+      context: ./caddy
     restart: no
     ports:
       - "443:443"
