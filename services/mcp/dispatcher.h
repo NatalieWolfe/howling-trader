@@ -23,6 +23,10 @@ inline constexpr int JSONRPC_METHOD_NOT_FOUND = -32601;
 inline constexpr int JSONRPC_INVALID_PARAMS = -32602;
 inline constexpr int JSONRPC_INTERNAL_ERROR = -32603;
 
+// MCP 2025-03-26 server-defined error code for missing resources:
+// https://modelcontextprotocol.io/specification/2025-03-26/server/resources#error-handling
+inline constexpr int MCP_RESOURCE_NOT_FOUND = -32002;
+
 /**
  * @brief Metadata reported in the MCP `initialize` response.
  */
@@ -116,6 +120,8 @@ private:
   [[nodiscard]] Json::Value
   _handle_tools_call(const Json::Value& id, const Json::Value& params) const;
   [[nodiscard]] Json::Value _handle_resources_list() const;
+  [[nodiscard]] Json::Value _handle_resources_read(
+      const Json::Value& id, const Json::Value& params) const;
 
   server_info _server_info;
   std::vector<std::unique_ptr<tool_handler>> _tools;
