@@ -1,4 +1,4 @@
-#include "services/oauth/mock_telegram_server.h"
+#include "services/oauth/telegram_server_fake.h"
 
 #include <cstdint>
 #include <exception>
@@ -26,7 +26,7 @@ namespace beast = ::boost::beast;
 namespace http = ::boost::beast::http;
 namespace ssl = ::boost::asio::ssl;
 
-mock_telegram_server::mock_telegram_server(bool configure_flags)
+telegram_server_fake::telegram_server_fake(bool configure_flags)
     : _acceptor(_ioc, {asio::ip::make_address("127.0.0.1"), 0}),
       _ssl_ctx(ssl::context::tlsv12_server) {
   _port = _acceptor.local_endpoint().port();
@@ -42,13 +42,13 @@ mock_telegram_server::mock_telegram_server(bool configure_flags)
   }
 }
 
-mock_telegram_server::~mock_telegram_server() {
+telegram_server_fake::~telegram_server_fake() {
   _ioc.stop();
   _acceptor.close();
   if (_server_thread.joinable()) _server_thread.join();
 }
 
-void mock_telegram_server::start() {
+void telegram_server_fake::start() {
   _server_thread = std::jthread([this](std::stop_token st) {
     try {
       asio::ip::tcp::socket socket(_ioc);
@@ -74,7 +74,7 @@ void mock_telegram_server::start() {
       beast::error_code ec;
       stream.shutdown(ec);
     } catch (const std::exception& e) {
-      // Mock server errors are expected in some test shutdown scenarios.
+      // Fake server errors are expected in some test shutdown scenarios.
     }
   });
 }

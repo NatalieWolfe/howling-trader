@@ -87,7 +87,7 @@ cc_test(
     srcs = ["auth_service_test.cc"],
     deps = [
         ":auth_service",
-        ":mock_telegram_server",
+        ":telegram_server_fake",
         "//services:mock_database",
         "//services:mock_security",
         "//services/db/schema:auth_token",
@@ -131,20 +131,6 @@ cc_library(
 )
 
 cc_library(
-    name = "mock_telegram_server",
-    testonly = True,
-    srcs = ["mock_telegram_server.cc"],
-    hdrs = ["mock_telegram_server.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//net:test_tls_cert",
-        "@abseil-cpp//absl/flags:flag",
-        "@boost.asio",
-        "@boost.beast",
-    ],
-)
-
-cc_library(
     name = "notification",
     srcs = ["notification.cc"],
     hdrs = ["notification.h"],
@@ -166,8 +152,8 @@ cc_test(
     name = "notification_test",
     srcs = ["notification_test.cc"],
     deps = [
-        ":mock_telegram_server",
         ":notification",
+        ":telegram_server_fake",
         "//strings:json",
         "@abseil-cpp//absl/flags:flag",
         "@googletest//:gtest_main",
@@ -261,4 +247,18 @@ package_binary(
     image_name = "howling-auth-service",
     binary = ":server",
     visibility = ["//infrastructure:visibility"],
+)
+
+cc_library(
+    name = "telegram_server_fake",
+    testonly = True,
+    srcs = ["telegram_server_fake.cc"],
+    hdrs = ["telegram_server_fake.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//net:test_tls_cert",
+        "@abseil-cpp//absl/flags:flag",
+        "@boost.asio",
+        "@boost.beast",
+    ],
 )

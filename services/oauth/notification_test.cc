@@ -7,7 +7,7 @@
 
 #include "absl/flags/declare.h"
 #include "absl/flags/flag.h"
-#include "services/oauth/mock_telegram_server.h"
+#include "services/oauth/telegram_server_fake.h"
 #include "strings/json.h"
 #include "gtest/gtest.h"
 
@@ -19,23 +19,23 @@ namespace howling::oauth {
 namespace {
 
 TEST(NotificationTest, SendNotificationSendsCorrectSSLRequest) {
-  mock_telegram_server server;
+  telegram_server_fake server;
   server.start();
 
   EXPECT_NO_THROW(send_notification("Hello Telegram SSL!"));
 
   EXPECT_EQ(
       server.last_request_target(),
-      std::format("/bot{}/sendMessage", mock_telegram_server::BOT_TOKEN));
+      std::format("/bot{}/sendMessage", telegram_server_fake::BOT_TOKEN));
 
   Json::Value body = to_json(server.last_request_body());
-  EXPECT_EQ(body["chat_id"].asString(), mock_telegram_server::CHAT_ID);
+  EXPECT_EQ(body["chat_id"].asString(), telegram_server_fake::CHAT_ID);
   EXPECT_EQ(body["text"].asString(), "Hello Telegram SSL\\!");
 }
 
 TEST(NotificationTest, ThrowsOnMissingConfig) {
-  // Use mock server without auto-configuration to test missing flags.
-  mock_telegram_server server(/*configure_flags=*/false);
+  // Use fake server without auto-configuration to test missing flags.
+  telegram_server_fake server(/*configure_flags=*/false);
 
   absl::SetFlag(&FLAGS_telegram_bot_token, "");
   absl::SetFlag(&FLAGS_telegram_chat_id, "");
