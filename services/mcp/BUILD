@@ -7,6 +7,7 @@ cc_library(
     deps = [
         ":resource_handler",
         ":tool_handler",
+        ":validation",
         "//strings:json",
         "@jsoncpp",
     ],
@@ -99,6 +100,24 @@ cc_test(
     srcs = ["tool_handler_test.cc"],
     deps = [
         ":tool_handler",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
+    name = "validation",
+    srcs = ["validation.cc"],
+    hdrs = ["validation.h"],
+    deps = ["@jsoncpp"],
+)
+
+cc_test(
+    name = "validation_test",
+    size = "small",
+    srcs = ["validation_test.cc"],
+    deps = [
+        ":validation",
         "@googletest//:gtest_main",
         "@jsoncpp",
     ],

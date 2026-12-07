@@ -10,6 +10,7 @@
 
 #include "services/mcp/resource_handler.h"
 #include "services/mcp/tool_handler.h"
+#include "services/mcp/validation.h"
 #include "strings/json.h"
 #include "json/value.h"
 
@@ -52,7 +53,7 @@ Json::Value make_error_response(
 }
 
 bool is_valid_jsonrpc_id(const Json::Value& id) {
-  return !id.isBool() && (id.isString() || id.isIntegral() || id.isNull());
+  return is_string(id) || is_integral(id) || is_null(id);
 }
 
 // Returns true if the message is a valid JSON-RPC 2.0 response object sent by a
@@ -60,8 +61,8 @@ bool is_valid_jsonrpc_id(const Json::Value& id) {
 // the MCP 2025-03-26 Streamable HTTP specification, client responses are
 // accepted with no response body (HTTP 202 Accepted).
 bool is_client_response(const Json::Value& request, bool has_id) {
-  return has_id && !request.isMember("method") &&
-      (request.isMember("result") != request.isMember("error"));
+  return has_id && !has_member(request, "method") &&
+      (has_member(request, "result") != has_member(request, "error"));
 }
 
 // Wraps a text tool result in an MCP CallToolResult payload. Only text content
@@ -162,7 +163,7 @@ dispatch_result mcp_dispatcher::dispatch(std::string_view raw_json) const {
 
 dispatch_result
 mcp_dispatcher::dispatch_request(const Json::Value& request) const {
-  if (!request.isObject()) {
+  if (!is_object(request)) {
     return dispatch_result{
         .response = make_error_response(
             Json::nullValue,
@@ -170,8 +171,9 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
             "Request must be a JSON object.")};
   }
 
-  const bool has_id = request.isMember("id");
-  const Json::Value& id = has_id ? request["id"] : null_json_value();
+  const Json::Value* id_field = find_member(request, "id");
+  const bool has_id = id_field != nullptr;
+  const Json::Value& id = has_id ? *id_field : null_json_value();
   if (has_id && !is_valid_jsonrpc_id(id)) {
     return dispatch_result{
         .response = make_error_response(
@@ -180,7 +182,7 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
             "Request id must be a string, integer, or null.")};
   }
 
-  if (!request.isMember("jsonrpc") || !request["jsonrpc"].isString() ||
+  if (!is_string(request, "jsonrpc") ||
       request["jsonrpc"].asString() != "2.0") {
     return dispatch_result{
         .response = make_error_response(
@@ -191,7 +193,7 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
   // (HTTP 202 Accepted) for client responses and notifications.
   if (is_client_response(request, has_id)) return dispatch_result{};
 
-  if (!request.isMember("method") || !request["method"].isString()) {
+  if (!is_string(request, "method")) {
     return dispatch_result{
         .response = make_error_response(
             id, JSONRPC_INVALID_REQUEST, "Field 'method' must be a string.")};
@@ -200,11 +202,12 @@ mcp_dispatcher::dispatch_request(const Json::Value& request) const {
   // Any valid JSON-RPC 2.0 message without an "id" member is a notification.
   if (!has_id) return dispatch_result{};
 
+  const Json::Value* params_field = find_member(request, "params");
   const Json::Value& params =
-      (request.isMember("params") && !request["params"].isNull())
-      ? request["params"]
+      (params_field != nullptr && !is_null(*params_field))
+      ? *params_field
       : empty_json_object();
-  if (!params.isObject()) {
+  if (!is_object(params)) {
     return dispatch_result{
         .response = make_error_response(
             id, JSONRPC_INVALID_PARAMS, "Field 'params' must be an object.")};
@@ -292,7 +295,7 @@ Json::Value mcp_dispatcher::_handle_tools_list() const {
 
 Json::Value mcp_dispatcher::_handle_tools_call(
     const Json::Value& id, const Json::Value& params) const {
-  if (!params.isMember("name") || !params["name"].isString()) {
+  if (!is_string(params, "name")) {
     return make_error_response(
         id, JSONRPC_INVALID_PARAMS, "Missing or invalid tool 'name'.");
   }
@@ -304,11 +307,12 @@ Json::Value mcp_dispatcher::_handle_tools_call(
         id, JSONRPC_INVALID_PARAMS, "Unknown tool: " + tool_name);
   }
 
+  const Json::Value* arguments_field = find_member(params, "arguments");
   const Json::Value& arguments =
-      (params.isMember("arguments") && !params["arguments"].isNull())
-      ? params["arguments"]
+      (arguments_field != nullptr && !is_null(*arguments_field))
+      ? *arguments_field
       : empty_json_object();
-  if (!arguments.isObject()) {
+  if (!is_object(arguments)) {
     return make_error_response(
         id, JSONRPC_INVALID_PARAMS, "Tool 'arguments' must be an object.");
   }
@@ -344,7 +348,7 @@ Json::Value mcp_dispatcher::_handle_resources_list() const {
 
 Json::Value mcp_dispatcher::_handle_resources_read(
     const Json::Value& id, const Json::Value& params) const {
-  if (!params.isMember("uri") || !params["uri"].isString()) {
+  if (!is_string(params, "uri")) {
     return make_error_response(
         id, JSONRPC_INVALID_PARAMS, "Missing or invalid resource 'uri'.");
   }
