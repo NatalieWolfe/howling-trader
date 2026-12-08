@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <mutex>
 #include <string>
 
 #include "absl/flags/flag.h"
@@ -77,10 +78,13 @@ executor::executor(trading_state& state, enable_real_money_t)
 
 std::optional<trading_state::position>
 executor::buy(stock::Symbol symbol, metrics& m) {
-  auto market_itr = _market.find(symbol);
-  if (market_itr == _market.end()) return std::nullopt;
-
-  double share_price = market_itr->second.ask();
+  double share_price = 0.0;
+  {
+    std::lock_guard lock{_market_mutex};
+    auto market_itr = _market.find(symbol);
+    if (market_itr == _market.end()) return std::nullopt;
+    share_price = market_itr->second.ask();
+  }
   if (!std::isfinite(share_price) || share_price <= 0.0) return std::nullopt;
 
   int buy_quantity = get_buy_quantity(_state, share_price);
@@ -108,10 +112,13 @@ executor::buy(stock::Symbol symbol, metrics& m) {
 
 std::optional<trading_state::position>
 executor::sell(stock::Symbol symbol, metrics& m) {
-  auto market_itr = _market.find(symbol);
-  if (market_itr == _market.end()) return std::nullopt;
-
-  double share_price = market_itr->second.bid();
+  double share_price = 0.0;
+  {
+    std::lock_guard lock{_market_mutex};
+    auto market_itr = _market.find(symbol);
+    if (market_itr == _market.end()) return std::nullopt;
+    share_price = market_itr->second.bid();
+  }
   if (!std::isfinite(share_price) || share_price <= 0.0) return std::nullopt;
 
   auto positions_itr = _state.positions.find(symbol);
@@ -143,6 +150,7 @@ executor::sell(stock::Symbol symbol, metrics& m) {
 }
 
 void executor::update_market(const Market& market) {
+  std::lock_guard lock{_market_mutex};
   Market& cached = _market[market.symbol()];
   cached.set_symbol(market.symbol());
   if (std::isfinite(market.bid()) && market.bid() > 0.0) {
