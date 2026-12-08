@@ -109,6 +109,22 @@ Json::Value make_heartbeat_message() {
   return root;
 }
 
+Json::Value make_levelone_message(
+    Json::Int64 timestamp_ms, std::vector<Json::Value> entries) {
+  Json::Value datum{Json::objectValue};
+  datum["service"] = "LEVELONE_EQUITIES";
+  datum["timestamp"] = timestamp_ms;
+  datum["content"] = Json::arrayValue;
+  for (Json::Value& entry : entries) {
+    datum["content"].append(std::move(entry));
+  }
+
+  Json::Value root{Json::objectValue};
+  root["data"] = Json::arrayValue;
+  root["data"].append(std::move(datum));
+  return root;
+}
+
 class mock_schwab_server {
 public:
   using session_handler =
@@ -619,6 +635,131 @@ TEST(SchwabStreamTest, StopIsIdempotentAndSafeFromChartCallback) {
   EXPECT_TRUE(invoked);
   EXPECT_FALSE(callback_stream.is_running());
   server.stop();
+}
+
+TEST(
+    SchwabStreamTest,
+    OnMarketParsesPartialDeltaFramesWithoutZeroingMissingFields) {
+  auto cert = net::testing::make_self_signed_cert();
+
+  std::mutex recorded_mutex;
+  std::condition_variable data_cv;
+  std::vector<Market> received_markets;
+
+  mock_schwab_server server{
+      cert, [&](int, mock_schwab_server& srv, server_ws& ws) {
+        Json::Value login = read_json_frame(ws);
+        write_json_frame(ws, make_response_envelope(login));
+        for (int i = 0; i < 2; ++i) {
+          Json::Value sub = read_json_frame(ws);
+          write_json_frame(ws, make_response_envelope(sub));
+        }
+
+        Json::Value snapshot{Json::objectValue};
+        snapshot["key"] = "MSFT";
+        snapshot["1"] = 450.0;
+        snapshot["2"] = 451.0;
+        snapshot["3"] = 450.5;
+        snapshot["4"] = 2;
+        snapshot["5"] = 3;
+        snapshot["9"] = 10;
+        write_json_frame(
+            ws, make_levelone_message(1700000001000, {std::move(snapshot)}));
+
+        Json::Value lots_delta{Json::objectValue};
+        lots_delta["key"] = "MSFT";
+        lots_delta["4"] = 5;
+        lots_delta["9"] = 12.0;
+        write_json_frame(
+            ws, make_levelone_message(1700000002000, {std::move(lots_delta)}));
+
+        Json::Value price_delta{Json::objectValue};
+        price_delta["key"] = "MSFT";
+        price_delta["1"] = 451.25;
+        write_json_frame(
+            ws, make_levelone_message(1700000003000, {std::move(price_delta)}));
+
+        Json::Value bool_delta{Json::objectValue};
+        bool_delta["key"] = "MSFT";
+        bool_delta["1"] = true;
+        bool_delta["2"] = false;
+        bool_delta["3"] = true;
+        bool_delta["4"] = true;
+        bool_delta["5"] = false;
+        bool_delta["9"] = true;
+        write_json_frame(
+            ws, make_levelone_message(1700000004000, {std::move(bool_delta)}));
+
+        srv.wait_until_stopped_or(5s);
+      }};
+
+  scoped_streamer_session_provider session_guard{
+      [&]() { return make_test_session(server.port(), "token-1"); }};
+
+  stream_options options{
+      .websocket_options =
+          {.connect_timeout = 5s,
+           .read_timeout = 5s,
+           .write_timeout = 5s,
+           .ca_cert_pem = cert.cert_pem},
+  };
+
+  stream schwab_stream{std::move(options)};
+  schwab_stream.on_market([&](stock::Symbol, Market market) {
+    {
+      std::lock_guard lock{recorded_mutex};
+      received_markets.push_back(std::move(market));
+    }
+    data_cv.notify_all();
+  });
+
+  std::jthread worker([&]() {
+    schwab_stream.start([&]() { schwab_stream.add_symbol(stock::MSFT); });
+  });
+
+  {
+    std::unique_lock lock{recorded_mutex};
+    ASSERT_TRUE(data_cv.wait_for(
+        lock, 5s, [&]() { return received_markets.size() >= 4; }));
+  }
+
+  schwab_stream.stop();
+  server.stop();
+
+  std::lock_guard lock{recorded_mutex};
+  ASSERT_EQ(received_markets.size(), 4u);
+
+  EXPECT_EQ(received_markets[0].symbol(), stock::MSFT);
+  EXPECT_DOUBLE_EQ(received_markets[0].bid(), 450.0);
+  EXPECT_EQ(received_markets[0].bid_lots(), 2);
+  EXPECT_DOUBLE_EQ(received_markets[0].ask(), 451.0);
+  EXPECT_EQ(received_markets[0].ask_lots(), 3);
+  EXPECT_DOUBLE_EQ(received_markets[0].last(), 450.5);
+  EXPECT_EQ(received_markets[0].last_lots(), 10);
+
+  EXPECT_EQ(received_markets[1].symbol(), stock::MSFT);
+  EXPECT_DOUBLE_EQ(received_markets[1].bid(), 0.0);
+  EXPECT_EQ(received_markets[1].bid_lots(), 5);
+  EXPECT_DOUBLE_EQ(received_markets[1].ask(), 0.0);
+  EXPECT_EQ(received_markets[1].ask_lots(), 0);
+  EXPECT_DOUBLE_EQ(received_markets[1].last(), 0.0);
+  EXPECT_EQ(received_markets[1].last_lots(), 12);
+
+  EXPECT_EQ(received_markets[2].symbol(), stock::MSFT);
+  EXPECT_DOUBLE_EQ(received_markets[2].bid(), 451.25);
+  EXPECT_EQ(received_markets[2].bid_lots(), 0);
+  EXPECT_DOUBLE_EQ(received_markets[2].ask(), 0.0);
+  EXPECT_EQ(received_markets[2].ask_lots(), 0);
+  EXPECT_DOUBLE_EQ(received_markets[2].last(), 0.0);
+  EXPECT_EQ(received_markets[2].last_lots(), 0);
+
+  EXPECT_EQ(received_markets[3].symbol(), stock::MSFT);
+  EXPECT_DOUBLE_EQ(received_markets[3].bid(), 0.0);
+  EXPECT_EQ(received_markets[3].bid_lots(), 0);
+  EXPECT_DOUBLE_EQ(received_markets[3].ask(), 0.0);
+  EXPECT_EQ(received_markets[3].ask_lots(), 0);
+  EXPECT_DOUBLE_EQ(received_markets[3].last(), 0.0);
+  EXPECT_EQ(received_markets[3].last_lots(), 0);
 }
 
 } // namespace

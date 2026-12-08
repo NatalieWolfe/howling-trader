@@ -745,25 +745,47 @@ void stream::on_market(market_callback_type cb) {
             std::chrono::milliseconds{timestamp->asInt64()}});
 
     for (const Json::Value& json_market : *content) {
-      Market market;
-
-      // See _subscribe_to_symbols for key reference table.
-      market.set_bid(json_market.get("1", 0).asDouble());
-      market.set_bid_lots(json_market.get("4", 0).asInt64());
-      market.set_ask(json_market.get("2", 0).asDouble());
-      market.set_ask_lots(json_market.get("5", 0).asInt64());
-      market.set_last(json_market.get("3", 0).asDouble());
-      market.set_last_lots(json_market.get("9", 0).asDouble());
-      *market.mutable_emitted_at() = time;
+      check_json(json_market.isObject());
+      const Json::Value* key = json_market.find("key");
+      check_json(key && key->isString());
 
       stock::Symbol symbol;
-      if (!stock::Symbol_Parse(json_market.find("key")->asString(), &symbol)) {
+      if (!stock::Symbol_Parse(key->asString(), &symbol)) {
         throw std::runtime_error(
-            absl::StrCat(
-                "Unknown stock symbol returned: ",
-                json_market.find("key")->asString()));
+            absl::StrCat("Unknown stock symbol returned: ", key->asString()));
       }
+
+      Market market;
       market.set_symbol(symbol);
+      *market.mutable_emitted_at() = time;
+
+      auto is_numeric = [](const Json::Value* val) {
+        return val && val->isNumeric() && !val->isBool();
+      };
+      auto to_int64 = [](const Json::Value& val) {
+        return val.isIntegral() ? val.asInt64()
+                                : static_cast<int64_t>(val.asDouble());
+      };
+
+      // See _subscribe_to_symbols for key reference table.
+      if (const Json::Value* val = json_market.find("1"); is_numeric(val)) {
+        market.set_bid(val->asDouble());
+      }
+      if (const Json::Value* val = json_market.find("4"); is_numeric(val)) {
+        market.set_bid_lots(to_int64(*val));
+      }
+      if (const Json::Value* val = json_market.find("2"); is_numeric(val)) {
+        market.set_ask(val->asDouble());
+      }
+      if (const Json::Value* val = json_market.find("5"); is_numeric(val)) {
+        market.set_ask_lots(to_int64(*val));
+      }
+      if (const Json::Value* val = json_market.find("3"); is_numeric(val)) {
+        market.set_last(val->asDouble());
+      }
+      if (const Json::Value* val = json_market.find("9"); is_numeric(val)) {
+        market.set_last_lots(to_int64(*val));
+      }
 
       cb(symbol, std::move(market));
     }
