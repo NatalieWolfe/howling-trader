@@ -31,7 +31,7 @@ public:
 
 private:
   trading_state& _state;
-  schwab::api_connection _conn;
+  std::optional<schwab::api_connection> _conn;
   std::unordered_map<stock::Symbol, Market> _market;
   bool _enable_real_money;
 };

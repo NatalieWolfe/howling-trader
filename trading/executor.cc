@@ -1,6 +1,7 @@
 #include "trading/executor.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -46,6 +47,8 @@ void check_real_money_flag() {
 }
 
 int get_buy_quantity(const trading_state& state, double price) {
+  if (!std::isfinite(price) || price <= 0.0) return 0;
+
   double max_buy_price =
       state.available_funds * absl::GetFlag(FLAGS_max_individual_buy_size);
   double utilized_funds =
@@ -67,6 +70,8 @@ executor::executor(trading_state& state, enable_real_money_t)
     LOG(WARNING)
         << "Real money trading enabled, but --use_real_money is false. "
            "No trades will be executed.";
+  } else {
+    _conn.emplace();
   }
 }
 
@@ -76,6 +81,8 @@ executor::buy(stock::Symbol symbol, metrics& m) {
   if (market_itr == _market.end()) return std::nullopt;
 
   double share_price = market_itr->second.ask();
+  if (!std::isfinite(share_price) || share_price <= 0.0) return std::nullopt;
+
   int buy_quantity = get_buy_quantity(_state, share_price);
   if (buy_quantity == 0) return std::nullopt;
 
@@ -91,7 +98,8 @@ executor::buy(stock::Symbol symbol, metrics& m) {
   // TODO: Inject a TRAILING_STOP as well.
   // TODO: Adjust available funds.
 
-  _conn.place_buy(
+  if (!_conn) _conn.emplace();
+  _conn->place_buy(
       {.account_id = _state.account_id,
        .symbol = symbol,
        .price = share_price,
@@ -104,16 +112,21 @@ executor::sell(stock::Symbol symbol, metrics& m) {
   if (market_itr == _market.end()) return std::nullopt;
 
   double share_price = market_itr->second.bid();
+  if (!std::isfinite(share_price) || share_price <= 0.0) return std::nullopt;
+
+  auto positions_itr = _state.positions.find(symbol);
+  if (positions_itr == _state.positions.end()) return std::nullopt;
+
   int sell_quantity = 0;
-  for (const trading_state::position& position : _state.positions[symbol]) {
+  for (const trading_state::position& position : positions_itr->second) {
     ++m.sales;
     if (share_price > position.price) ++m.profitable_sales;
     sell_quantity += position.quantity;
   }
   if (sell_quantity == 0) return std::nullopt;
 
-  if (!absl::GetFlag(FLAGS_use_real_money)) {
-    _state.positions[symbol].clear();
+  if (!_enable_real_money || !absl::GetFlag(FLAGS_use_real_money)) {
+    positions_itr->second.clear();
     _state.available_funds += share_price * sell_quantity;
     return trading_state::position{
         .symbol = symbol, .price = share_price, .quantity = sell_quantity};
@@ -121,7 +134,8 @@ executor::sell(stock::Symbol symbol, metrics& m) {
   std::cerr << "Selling with real money is not implemented.";
   std::exit(1); // Not implemented.
 
-  _conn.place_sell(
+  if (!_conn) _conn.emplace();
+  _conn->place_sell(
       {.account_id = _state.account_id,
        .symbol = symbol,
        .price = share_price,
@@ -131,18 +145,18 @@ executor::sell(stock::Symbol symbol, metrics& m) {
 void executor::update_market(const Market& market) {
   Market& cached = _market[market.symbol()];
   cached.set_symbol(market.symbol());
-  if (market.bid_lots() > 0) {
+  if (std::isfinite(market.bid()) && market.bid() > 0.0) {
     cached.set_bid(market.bid());
-    cached.set_bid_lots(market.bid_lots());
   }
-  if (market.ask_lots() > 0) {
+  if (market.bid_lots() > 0) cached.set_bid_lots(market.bid_lots());
+  if (std::isfinite(market.ask()) && market.ask() > 0.0) {
     cached.set_ask(market.ask());
-    cached.set_ask_lots(market.ask_lots());
   }
-  if (market.last_lots() > 0) {
+  if (market.ask_lots() > 0) cached.set_ask_lots(market.ask_lots());
+  if (std::isfinite(market.last()) && market.last() > 0.0) {
     cached.set_last(market.last());
-    cached.set_last_lots(market.last_lots());
   }
+  if (market.last_lots() > 0) cached.set_last_lots(market.last_lots());
   *cached.mutable_emitted_at() = market.emitted_at();
 }
 

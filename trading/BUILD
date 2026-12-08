@@ -16,6 +16,20 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "executor_test",
+    size = "small",
+    srcs = ["executor_test.cc"],
+    deps = [
+        ":executor",
+        ":metrics",
+        ":trading_state",
+        "//data:market_cc_proto",
+        "//data:stock_cc_proto",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "metrics",
     srcs = ["metrics.cc"],
