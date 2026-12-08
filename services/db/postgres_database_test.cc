@@ -1,6 +1,7 @@
 #include "services/db/postgres_database.h"
 
 #include <chrono>
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <string>
@@ -15,13 +16,14 @@
 #include "google/protobuf/util/time_util.h"
 #include "libpq/libpq-fe.h"
 #include "services/db/database_test_interface.h"
+#include "services/db/pg/connection_options.h"
 #include "services/mock_security.h"
 #include "time/conversion.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 ABSL_FLAG(std::string, pg_host, "localhost", "Hostname for Postgres.");
-ABSL_FLAG(std::string, pg_port, "5432", "Port for Postgres.");
+ABSL_FLAG(std::uint16_t, pg_port, 5432, "Port for Postgres.");
 ABSL_FLAG(std::string, pg_user, "postgres", "User for Postgres.");
 ABSL_FLAG(std::string, pg_password, "password", "Password for Postgres.");
 ABSL_FLAG(std::string, pg_database, "howling", "Database for Postgres.");
@@ -42,8 +44,9 @@ protected:
         .user = absl::GetFlag(FLAGS_pg_user),
         .password = absl::GetFlag(FLAGS_pg_password),
         .dbname = absl::GetFlag(FLAGS_pg_database),
-        .sslmode = "disable"};
-    _db = std::make_unique<postgres_database>(_mock_security, options);
+        .sslmode = postgres_ssl_mode::DISABLE};
+    _db =
+        std::make_unique<postgres_database>(_mock_security, std::move(options));
     DatabaseTest::SetUp();
   }
 
