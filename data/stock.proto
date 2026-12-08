@@ -10,6 +10,9 @@ package howling.stock;
 //
 // Next tag: 22
 enum Symbol {
+  reserved 17;
+  reserved "MSTF";
+
   SYMBOL_UNSPECIFIED = 0;
   AAPL = 2;
   ANT = 7;
@@ -24,7 +27,6 @@ enum Symbol {
   META = 14;
   MRVL = 15;
   MSFT = 16;
-  MSTF = 17;
   MU = 3;
   NFLX = 18;
   NVDA = 1;

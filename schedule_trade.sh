@@ -143,15 +143,19 @@ print_help() {
   echo "  --help                     Display this help message"
 }
 
+# Extracts all symbols from stock.proto as a comma-separated list, skipping
+# unspecified and comments. Accepts an optional path to stock.proto (defaults to
+# data/stock.proto).
+get_default_stocks() {
+  local proto_path="${1:-data/stock.proto}"
+  grep -E '^[[:space:]]+[A-Z0-9]+[[:space:]]+=[[:space:]]+[0-9]+;' \
+    "$proto_path" | grep -v "UNSPECIFIED" | awk '{print $1}' | \
+    paste -sd "," -
+}
+
 main() {
-  # Extract all symbols from data/stock.proto, skipping unspecified and
-  # comments.
   local default_stocks
-  default_stocks=$(
-    grep -E '^[[:space:]]+[A-Z0-9]+[[:space:]]+=[[:space:]]+[0-9]+;' \
-      data/stock.proto | grep -v "UNSPECIFIED" | awk '{print $1}' | \
-      paste -sd "," -
-  )
+  default_stocks=$(get_default_stocks)
 
   local stocks="$default_stocks"
   local analyzer="howling"
