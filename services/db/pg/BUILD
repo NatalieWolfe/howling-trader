@@ -42,6 +42,31 @@ cc_test(
 )
 
 cc_library(
+    name = "query",
+    srcs = ["query.cc"],
+    hdrs = ["query.h"],
+    deps = [
+        ":connection",
+        ":param_binder",
+        ":types",
+        "@postgres//:libpq",
+    ],
+)
+
+cc_test(
+    name = "query_test",
+    size = "small",
+    srcs = ["query_test.cc"],
+    deps = [
+        ":connection",
+        ":param_binder",
+        ":query",
+        "@googletest//:gtest_main",
+        "@postgres//:libpq",
+    ],
+)
+
+cc_library(
     name = "types",
     srcs = ["types.cc"],
     hdrs = ["types.h"],
