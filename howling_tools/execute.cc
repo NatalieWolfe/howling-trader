@@ -26,6 +26,7 @@
 #include "environment/configuration.h"
 #include "environment/init.h"
 #include "files/files.h"
+#include "howling_tools/execute_lib.h"
 #include "howling_tools/session_shutdown.h"
 #include "services/database.h"
 #include "services/db/register.h"
@@ -218,6 +219,7 @@ void run() {
   if (cancel.is_cancelled() || system_clock::now() >= shutdown_deadline) {
     LOG(INFO) << "Shutdown triggered before starting market watch (signal "
               << cancel.received_signal() << "); exiting.";
+    finalize_summary_metrics(m, state);
     std::cout << "\n" << print_metrics(m) << std::endl;
     return;
   }
@@ -320,7 +322,13 @@ void run() {
   }
 
   watcher = nullptr;
+  watcher_thread.join();
+  market_saver.join();
+  candle_saver.join();
+  market_streamer.join();
+  candle_streamer.join();
 
+  finalize_summary_metrics(m, state);
   std::cout << "\n" << print_metrics(m) << std::endl;
 }
 

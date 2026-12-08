@@ -17,7 +17,12 @@ double trading_state::total_positions_cost() const {
 double trading_state::total_positions_value() const {
   double total = 0;
   for (const position p : positions | std::views::values | std::views::join) {
-    total += p.quantity * market.at(p.symbol).one_minute(-1).candle.close();
+    auto itr = market.find(p.symbol);
+    if (itr != market.end() && !itr->second.one_minute.empty()) {
+      total += p.quantity * itr->second.one_minute(-1).candle.close();
+    } else {
+      total += p.cost();
+    }
   }
   return total;
 }

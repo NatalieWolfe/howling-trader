@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
     name = "colorize",
@@ -21,5 +21,16 @@ cc_library(
         "//trading:metrics",
         "//trading:trading_state",
         "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "printing_test",
+    size = "small",
+    srcs = ["printing_test.cc"],
+    deps = [
+        ":printing",
+        "//trading:metrics",
+        "@googletest//:gtest_main",
     ],
 )
