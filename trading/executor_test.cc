@@ -1,7 +1,11 @@
 #include "trading/executor.h"
 
+#include <array>
+#include <atomic>
+#include <cmath>
 #include <limits>
 #include <optional>
+#include <thread>
 
 #include "data/market.pb.h"
 #include "data/stock.pb.h"
@@ -149,6 +153,82 @@ TEST(
   EXPECT_EQ(m.profitable_sales, 0);
   EXPECT_DOUBLE_EQ(state.available_funds, 17'750.0);
   ASSERT_EQ(state.positions[stock::MSFT].size(), 1u);
+}
+
+TEST(ExecutorTest, ConcurrentUpdateMarketAndTradesAreThreadSafe) {
+  constexpr std::array<stock::Symbol, 20> SYMBOLS = {
+      stock::AAPL, stock::ANT,  stock::AMD,  stock::AMZN,  stock::ARM,
+      stock::AVGO, stock::COIN, stock::CRWD, stock::GOOGL, stock::INTC,
+      stock::META, stock::MRVL, stock::MSFT, stock::MU,    stock::NFLX,
+      stock::NVDA, stock::PLTR, stock::RIVN, stock::SMCI,  stock::TSLA,
+  };
+  constexpr int READER_ITERATIONS = 5'000;
+
+  trading_state state{.initial_funds = 100'000.0, .available_funds = 100'000.0};
+  executor exec{state, executor::disable_real_money};
+  metrics m{.name = "Concurrent", .initial_funds = state.initial_funds};
+
+  std::atomic<bool> reader_done{false};
+  std::jthread writer([&]() {
+    int iteration = 0;
+    while (!reader_done.load(std::memory_order_acquire) ||
+           iteration < READER_ITERATIONS) {
+      const stock::Symbol symbol = SYMBOLS[iteration % SYMBOLS.size()];
+      const double base_price = 50.0 + static_cast<double>(iteration % 25);
+      const int phase = iteration % 3;
+      if (phase == 0) {
+        exec.update_market(make_market(
+            symbol,
+            base_price,
+            10,
+            base_price + 0.5,
+            10,
+            base_price + 0.25,
+            5));
+      } else if (phase == 1) {
+        // Lot-only partial delta frame (missing prices default to 0).
+        exec.update_market(make_market(symbol, 0.0, 15, 0.0, 12, 0.0, 8));
+      } else {
+        // Price-only partial delta frame (missing lots default to 0).
+        exec.update_market(
+            make_market(symbol, base_price + 0.1, 0, base_price + 0.6, 0));
+      }
+      ++iteration;
+    }
+  });
+
+  int executed_buys = 0;
+  int executed_sells = 0;
+  std::jthread reader([&]() {
+    for (int i = 0; i < READER_ITERATIONS; ++i) {
+      const stock::Symbol symbol = SYMBOLS[i % SYMBOLS.size()];
+      if (std::optional<trading_state::position> bought = exec.buy(symbol, m);
+          bought.has_value()) {
+        EXPECT_TRUE(std::isfinite(bought->price));
+        EXPECT_GT(bought->price, 0.0);
+        EXPECT_GT(bought->quantity, 0);
+        ++executed_buys;
+      }
+      if (std::optional<trading_state::position> sold = exec.sell(symbol, m);
+          sold.has_value()) {
+        EXPECT_TRUE(std::isfinite(sold->price));
+        EXPECT_GT(sold->price, 0.0);
+        EXPECT_GT(sold->quantity, 0);
+        ++executed_sells;
+      }
+      EXPECT_TRUE(std::isfinite(state.available_funds));
+      EXPECT_GE(state.available_funds, 0.0);
+    }
+    reader_done.store(true, std::memory_order_release);
+  });
+
+  reader.join();
+  writer.join();
+
+  EXPECT_GT(executed_buys, 0);
+  EXPECT_GT(executed_sells, 0);
+  EXPECT_TRUE(std::isfinite(state.available_funds));
+  EXPECT_GE(state.available_funds, 0.0);
 }
 
 } // namespace

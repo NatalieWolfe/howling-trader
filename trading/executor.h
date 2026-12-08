@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 
@@ -12,6 +13,17 @@
 
 namespace howling {
 
+/**
+ * @brief Executes buy and sell orders against cached market quotes.
+ *
+ * Thread safety:
+ * - `_market` is internally synchronized via `_market_mutex`:
+ *   `update_market()` may be called concurrently with `buy()` and `sell()`
+ *   from separate threads.
+ * - `buy()` and `sell()` mutate caller-owned `trading_state&` and `metrics&`
+ *   and remain thread-compatible with respect to those references (must not be
+ *   called concurrently with each other without external synchronization).
+ */
 class executor {
 public:
   struct enable_real_money_t {};
@@ -32,6 +44,7 @@ public:
 private:
   trading_state& _state;
   std::optional<schwab::api_connection> _conn;
+  mutable std::mutex _market_mutex;
   std::unordered_map<stock::Symbol, Market> _market;
   bool _enable_real_money;
 };
