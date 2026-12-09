@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -11,6 +12,10 @@
 
 namespace howling::reader_internal {
 namespace {
+
+constexpr int64_t MICROSECONDS_PER_SECOND = 1'000'000;
+constexpr int64_t MAX_BUCKET_SECONDS =
+    std::numeric_limits<int64_t>::max() / MICROSECONDS_PER_SECOND;
 
 std::string_view order_direction(sort_order order) {
   return order == sort_order::ASCENDING ? "ASC" : "DESC";
@@ -88,6 +93,54 @@ built_query query_builder::finish() {
       .sql = std::move(_sql),
       .params = std::move(_params),
   };
+}
+
+built_query build_candles_sql(const candle_query& query) {
+  if (query.bucket_duration) {
+    const int64_t bucket_seconds = query.bucket_duration->count();
+    if (bucket_seconds <= 0) {
+      throw std::invalid_argument("bucket_duration must be greater than zero.");
+    }
+    if (bucket_seconds > MAX_BUCKET_SECONDS) {
+      throw std::invalid_argument(
+          "bucket_duration exceeds maximum representable duration.");
+    }
+
+    query_builder builder{R"sql(
+      SELECT
+        symbol,
+        date_bin(
+          make_interval(secs => $1::DOUBLE PRECISION),
+          opened_at,
+          TIMESTAMP '1970-01-01 00:00:00'
+        ) AS bin_opened_at,
+        (ARRAY_AGG(open ORDER BY opened_at ASC))[1]::DOUBLE PRECISION AS open,
+        (ARRAY_AGG(close ORDER BY opened_at DESC))[1]::DOUBLE PRECISION
+          AS close,
+        MAX(high)::DOUBLE PRECISION AS high,
+        MIN(low)::DOUBLE PRECISION AS low,
+        COALESCE(SUM(volume), 0)::BIGINT AS volume
+      FROM candles
+      WHERE symbol = $2)sql"};
+    builder.bind(bucket_seconds)
+        .bind(static_cast<int32_t>(query.symbol))
+        .append_time_range("opened_at", query.start_time, query.end_time)
+        .append_group_by("symbol, bin_opened_at")
+        .append_order_by("bin_opened_at", query.order)
+        .append_pagination(query.limit, query.offset);
+    return builder.finish();
+  }
+
+  query_builder builder{R"sql(
+    SELECT
+      symbol, opened_at, open, close, high, low, volume, duration_us
+    FROM candles
+    WHERE symbol = $1)sql"};
+  builder.bind(static_cast<int32_t>(query.symbol))
+      .append_time_range("opened_at", query.start_time, query.end_time)
+      .append_order_by("opened_at", query.order)
+      .append_pagination(query.limit, query.offset);
+  return builder.finish();
 }
 
 } // namespace howling::reader_internal

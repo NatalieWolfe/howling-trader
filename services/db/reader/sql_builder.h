@@ -117,4 +117,13 @@ private:
  */
 void validate_pagination(int32_t limit, int32_t offset);
 
+/**
+ * @brief Builds parameterized SQL and bound parameters for reading raw or
+ * bucketed candles.
+ *
+ * @throws std::invalid_argument - When pagination or `bucket_duration` is
+ *  invalid or would overflow microsecond duration calculations.
+ */
+[[nodiscard]] built_query build_candles_sql(const candle_query& query);
+
 } // namespace howling::reader_internal

@@ -1,13 +1,29 @@
 #include "services/db/reader/postgres_reader_db.h"
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "libpq/libpq-fe.h"
 #include "services/db/pg/connection.h"
+#include "services/db/pg/query.h"
+#include "services/db/reader/sql_builder.h"
 
 namespace howling {
+namespace {
+
+template <typename Page>
+void finalize_page(Page& page, int32_t limit) {
+  if (page.rows.size() > static_cast<size_t>(limit)) {
+    page.has_more = true;
+    page.rows.pop_back();
+  }
+}
+
+} // namespace
 
 struct postgres_reader_db::implementation {
   pg::unique_conn conn;
@@ -38,8 +54,45 @@ void postgres_reader_db::reset() {
   pg::rollback_if_in_transaction(*_implementation->conn);
 }
 
-candle_page postgres_reader_db::read_candles(const candle_query& /*query*/) {
-  throw std::logic_error("Not implemented.");
+candle_page postgres_reader_db::read_candles(const candle_query& query) {
+  reader_internal::built_query built =
+      reader_internal::build_candles_sql(query);
+  pg::query pg_query{
+      *_implementation->conn, built.sql, std::move(built.params)};
+
+  candle_page page;
+  while (pg_query.step()) {
+    candle_row row;
+    int32_t symbol_id = 0;
+    if (query.bucket_duration) {
+      pg_query.read_all(
+          symbol_id,
+          row.opened_at,
+          row.open,
+          row.close,
+          row.high,
+          row.low,
+          row.volume);
+      row.duration = *query.bucket_duration;
+    } else {
+      int64_t duration_us = 0;
+      pg_query.read_all(
+          symbol_id,
+          row.opened_at,
+          row.open,
+          row.close,
+          row.high,
+          row.low,
+          row.volume,
+          duration_us);
+      row.duration = std::chrono::microseconds{duration_us};
+    }
+    row.symbol = static_cast<stock::Symbol>(symbol_id);
+    page.rows.push_back(std::move(row));
+  }
+
+  finalize_page(page, query.limit);
+  return page;
 }
 
 market_page
