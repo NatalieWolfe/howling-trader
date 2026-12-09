@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
-#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -231,7 +231,28 @@ std::vector<action_info> postgres_reader_db::read_actions_metadata() {
 }
 
 schema_metadata postgres_reader_db::read_schema_metadata() {
-  throw std::logic_error("Not implemented.");
+  schema_metadata metadata;
+  pg::execute_read(
+      *_implementation->conn,
+      reader_internal::schema_version_sql(),
+      metadata.schema_version);
+
+  pg::query columns_query{
+      *_implementation->conn, reader_internal::schema_columns_sql()};
+  while (columns_query.step()) {
+    std::string table_name;
+    column_metadata col;
+    columns_query.read_all(
+        table_name, col.column_name, col.data_type, col.is_nullable);
+    if (metadata.tables.empty() ||
+        metadata.tables.back().table_name != table_name) {
+      metadata.tables.push_back(
+          table_metadata{.table_name = std::move(table_name), .columns = {}});
+    }
+    metadata.tables.back().columns.push_back(std::move(col));
+  }
+
+  return metadata;
 }
 
 } // namespace howling

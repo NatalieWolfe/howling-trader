@@ -164,4 +164,15 @@ void validate_pagination(int32_t limit, int32_t offset);
  */
 [[nodiscard]] std::string_view actions_metadata_sql();
 
+/**
+ * @brief Returns SQL for reading the current schema version.
+ */
+[[nodiscard]] std::string_view schema_version_sql();
+
+/**
+ * @brief Returns SQL for reading allowlisted table/column metadata from
+ * information_schema.columns.
+ */
+[[nodiscard]] std::string_view schema_columns_sql();
+
 } // namespace howling::reader_internal
