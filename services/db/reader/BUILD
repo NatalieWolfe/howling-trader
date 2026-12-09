@@ -104,6 +104,7 @@ cc_library(
     hdrs = ["sql_builder.h"],
     deps = [
         ":reader_db",
+        "//data:trade_cc_proto",
         "//services/db/pg:param_binder",
     ],
 )
