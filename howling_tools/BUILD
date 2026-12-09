@@ -31,7 +31,6 @@ cc_binary(
     name = "execute",
     srcs = ["execute.cc"],
     deps = [
-        ":execute_lib",
         ":session_shutdown",
         "//api:schwab",
         "//cli:printing",
@@ -67,31 +66,6 @@ package_binary(
     image_name = "howling-execute",
     binary = ":execute",
     visibility = ["//infrastructure:visibility"],
-)
-
-cc_library(
-    name = "execute_lib",
-    srcs = ["execute_lib.cc"],
-    hdrs = ["execute_lib.h"],
-    deps = [
-        "//trading:metrics",
-        "//trading:trading_state",
-    ],
-)
-
-cc_test(
-    name = "execute_test",
-    size = "small",
-    srcs = ["execute_test.cc"],
-    deps = [
-        ":execute_lib",
-        "//cli:printing",
-        "//data:aggregate",
-        "//data:stock_cc_proto",
-        "//trading:metrics",
-        "//trading:trading_state",
-        "@googletest//:gtest_main",
-    ],
 )
 
 cc_binary(

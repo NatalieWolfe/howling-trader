@@ -26,7 +26,6 @@
 #include "environment/configuration.h"
 #include "environment/init.h"
 #include "files/files.h"
-#include "howling_tools/execute_lib.h"
 #include "howling_tools/session_shutdown.h"
 #include "services/database.h"
 #include "services/db/register.h"
@@ -175,6 +174,11 @@ trading_state load_trading_state(vector<stock::Symbol> symbols) {
   load_positions(api, state, account.account_id());
 
   return state;
+}
+
+void finalize_summary_metrics(metrics& m, const trading_state& state) {
+  m.available_funds = state.available_funds;
+  m.assets_value = state.total_positions_value();
 }
 
 void run() {
