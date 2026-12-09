@@ -128,5 +128,33 @@ TEST(TradingStateTest, ConcurrentTimeNowReadAndWriteIsThreadSafe) {
   EXPECT_EQ(state.time_now.load(), max_time);
 }
 
+TEST(TradingStateTest, TotalPositionsValueUsesLatestCloseAndFallsBackToCost) {
+  trading_state state{};
+
+  // AAPL has market candles: should use the latest one_minute close (220.0).
+  state.positions[stock::AAPL].push_back(
+      {.symbol = stock::AAPL, .price = 200.0, .quantity = 5});
+  window first_window{};
+  first_window.candle.set_close(210.0);
+  window latest_window{};
+  latest_window.candle.set_close(220.0);
+  state.market[stock::AAPL].one_minute.push_back(std::move(first_window));
+  state.market[stock::AAPL].one_minute.push_back(std::move(latest_window));
+
+  // MSFT is missing from market: should fall back to purchase cost (1200.0).
+  state.positions[stock::MSFT].push_back(
+      {.symbol = stock::MSFT, .price = 400.0, .quantity = 3});
+
+  // NVDA exists in market with empty one_minute: should fall back to cost
+  // (300.0).
+  state.positions[stock::NVDA].push_back(
+      {.symbol = stock::NVDA, .price = 150.0, .quantity = 2});
+  state.market[stock::NVDA] = aggregations{};
+
+  double total_value = 0.0;
+  EXPECT_NO_THROW(total_value = state.total_positions_value());
+  EXPECT_DOUBLE_EQ(total_value, 2600.0);
+}
+
 } // namespace
 } // namespace howling

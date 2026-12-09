@@ -176,6 +176,11 @@ trading_state load_trading_state(vector<stock::Symbol> symbols) {
   return state;
 }
 
+void finalize_summary_metrics(metrics& m, const trading_state& state) {
+  m.available_funds = state.available_funds;
+  m.assets_value = state.total_positions_value();
+}
+
 void run() {
   if (absl::GetFlag(FLAGS_analyzer).empty()) {
     throw std::runtime_error("Must specify an analyzer.");
@@ -218,6 +223,7 @@ void run() {
   if (cancel.is_cancelled() || system_clock::now() >= shutdown_deadline) {
     LOG(INFO) << "Shutdown triggered before starting market watch (signal "
               << cancel.received_signal() << "); exiting.";
+    finalize_summary_metrics(m, state);
     std::cout << "\n" << print_metrics(m) << std::endl;
     return;
   }
@@ -320,7 +326,13 @@ void run() {
   }
 
   watcher = nullptr;
+  watcher_thread.join();
+  market_saver.join();
+  candle_saver.join();
+  market_streamer.join();
+  candle_streamer.join();
 
+  finalize_summary_metrics(m, state);
   std::cout << "\n" << print_metrics(m) << std::endl;
 }
 
