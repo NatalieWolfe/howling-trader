@@ -143,4 +143,17 @@ built_query build_candles_sql(const candle_query& query) {
   return builder.finish();
 }
 
+built_query build_market_data_sql(const market_query& query) {
+  query_builder builder{R"sql(
+    SELECT
+      symbol, emitted_at, bid, bid_lots, ask, ask_lots, last, last_lots
+    FROM market
+    WHERE symbol = $1)sql"};
+  builder.bind(static_cast<int32_t>(query.symbol))
+      .append_time_range("emitted_at", query.start_time, query.end_time)
+      .append_order_by("emitted_at", query.order)
+      .append_pagination(query.limit, query.offset);
+  return builder.finish();
+}
+
 } // namespace howling::reader_internal

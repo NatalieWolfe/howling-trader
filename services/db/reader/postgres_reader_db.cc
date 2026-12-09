@@ -95,9 +95,31 @@ candle_page postgres_reader_db::read_candles(const candle_query& query) {
   return page;
 }
 
-market_page
-postgres_reader_db::read_market_data(const market_query& /*query*/) {
-  throw std::logic_error("Not implemented.");
+market_page postgres_reader_db::read_market_data(const market_query& query) {
+  reader_internal::built_query built =
+      reader_internal::build_market_data_sql(query);
+  pg::query pg_query{
+      *_implementation->conn, built.sql, std::move(built.params)};
+
+  market_page page;
+  while (pg_query.step()) {
+    market_row row;
+    int32_t symbol_id = 0;
+    pg_query.read_all(
+        symbol_id,
+        row.emitted_at,
+        row.bid,
+        row.bid_lots,
+        row.ask,
+        row.ask_lots,
+        row.last,
+        row.last_lots);
+    row.symbol = static_cast<stock::Symbol>(symbol_id);
+    page.rows.push_back(std::move(row));
+  }
+
+  finalize_page(page, query.limit);
+  return page;
 }
 
 trade_page postgres_reader_db::read_trades(const trade_query& /*query*/) {
