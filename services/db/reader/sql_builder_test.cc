@@ -20,6 +20,7 @@ namespace {
 using ::std::chrono::seconds;
 using ::std::chrono::system_clock;
 using ::testing::HasSubstr;
+using ::testing::Not;
 
 constexpr system_clock::time_point BASE_TIME{seconds{1'700'000'000}};
 
@@ -318,6 +319,88 @@ TEST(ReaderSqlBuilderTest, BuildsMarketDataSqlAndParams) {
   EXPECT_EQ(
       pg::decode_int64(bound_view(built.params, 3), built.params.types()[3]),
       5);
+}
+
+TEST(ReaderSqlBuilderTest, BuildsIndexFriendlyTradesSqlAndParams) {
+  trade_query bad_trade{.limit = 10, .offset = -2};
+  EXPECT_THROW(
+      (void)reader_internal::build_trades_sql(bad_trade),
+      std::invalid_argument);
+
+  system_clock::time_point start_time = BASE_TIME;
+  system_clock::time_point end_time = BASE_TIME + seconds{120};
+  trade_query query{
+      .symbol = stock::NVDA,
+      .action = trading::BUY,
+      .dry_run = false,
+      .start_time = start_time,
+      .end_time = end_time,
+      .order = sort_order::DESCENDING,
+      .limit = 25,
+      .offset = 3};
+  reader_internal::built_query built = reader_internal::build_trades_sql(query);
+  EXPECT_THAT(built.sql, HasSubstr("FROM trades"));
+  EXPECT_THAT(built.sql, Not(HasSubstr("v_trades")));
+  EXPECT_THAT(built.sql, HasSubstr("AND symbol = $1"));
+  EXPECT_THAT(built.sql, HasSubstr("AND action = $2"));
+  EXPECT_THAT(built.sql, HasSubstr("AND dry_run = $3"));
+  EXPECT_THAT(built.sql, HasSubstr("AND executed_at BETWEEN $4 AND $5"));
+  EXPECT_THAT(
+      built.sql, HasSubstr("ORDER BY executed_at DESC LIMIT $6 OFFSET $7"));
+
+  ASSERT_EQ(built.params.count(), 7);
+  EXPECT_EQ(built.params.types()[0], pg::type_id_for<int32_t>());
+  EXPECT_EQ(
+      pg::decode_int32(bound_view(built.params, 0), built.params.types()[0]),
+      static_cast<int32_t>(stock::NVDA));
+  EXPECT_EQ(built.params.types()[1], pg::type_id_for<int32_t>());
+  EXPECT_EQ(
+      pg::decode_int32(bound_view(built.params, 1), built.params.types()[1]),
+      static_cast<int32_t>(trading::BUY));
+  EXPECT_EQ(built.params.types()[2], pg::type_id_for<bool>());
+  EXPECT_FALSE(
+      pg::decode_bool(bound_view(built.params, 2), built.params.types()[2]));
+  EXPECT_EQ(
+      built.params.types()[3], pg::type_id_for<system_clock::time_point>());
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          bound_view(built.params, 3), built.params.types()[3]),
+      start_time);
+  EXPECT_EQ(
+      built.params.types()[4], pg::type_id_for<system_clock::time_point>());
+  EXPECT_EQ(
+      pg::decode_timestamp(
+          bound_view(built.params, 4), built.params.types()[4]),
+      end_time);
+  EXPECT_EQ(built.params.types()[5], pg::type_id_for<int64_t>());
+  EXPECT_EQ(
+      pg::decode_int64(bound_view(built.params, 5), built.params.types()[5]),
+      26);
+  EXPECT_EQ(built.params.types()[6], pg::type_id_for<int64_t>());
+  EXPECT_EQ(
+      pg::decode_int64(bound_view(built.params, 6), built.params.types()[6]),
+      3);
+}
+
+TEST(ReaderSqlBuilderTest, BuildsTradesSqlWithNoFilters) {
+  trade_query query{.order = sort_order::ASCENDING, .limit = 15, .offset = 0};
+  reader_internal::built_query built = reader_internal::build_trades_sql(query);
+  EXPECT_THAT(built.sql, Not(HasSubstr("AND symbol")));
+  EXPECT_THAT(built.sql, Not(HasSubstr("AND action")));
+  EXPECT_THAT(built.sql, Not(HasSubstr("AND dry_run")));
+  EXPECT_THAT(built.sql, Not(HasSubstr("AND executed_at")));
+  EXPECT_THAT(
+      built.sql, HasSubstr("ORDER BY executed_at ASC LIMIT $1 OFFSET $2"));
+
+  ASSERT_EQ(built.params.count(), 2);
+  EXPECT_EQ(built.params.types()[0], pg::type_id_for<int64_t>());
+  EXPECT_EQ(
+      pg::decode_int64(bound_view(built.params, 0), built.params.types()[0]),
+      16);
+  EXPECT_EQ(built.params.types()[1], pg::type_id_for<int64_t>());
+  EXPECT_EQ(
+      pg::decode_int64(bound_view(built.params, 1), built.params.types()[1]),
+      0);
 }
 
 } // namespace

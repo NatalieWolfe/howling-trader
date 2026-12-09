@@ -156,4 +156,29 @@ built_query build_market_data_sql(const market_query& query) {
   return builder.finish();
 }
 
+built_query build_trades_sql(const trade_query& query) {
+  query_builder builder{R"sql(
+    SELECT
+      executed_at,
+      symbol,
+      action,
+      price,
+      quantity,
+      confidence,
+      dry_run
+    FROM trades
+    WHERE TRUE)sql"};
+  if (query.symbol) {
+    builder.append_equals("symbol", static_cast<int32_t>(*query.symbol));
+  }
+  if (query.action) {
+    builder.append_equals("action", static_cast<int32_t>(*query.action));
+  }
+  if (query.dry_run) builder.append_equals("dry_run", *query.dry_run);
+  builder.append_time_range("executed_at", query.start_time, query.end_time)
+      .append_order_by("executed_at", query.order)
+      .append_pagination(query.limit, query.offset);
+  return builder.finish();
+}
+
 } // namespace howling::reader_internal
