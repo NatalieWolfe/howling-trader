@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "absl/flags/flag.h"
@@ -554,8 +555,85 @@ TEST_F(
   EXPECT_EQ(windowed[0].sell_count, 1);
 }
 
+TEST_F(PostgresReaderDbTest, ReadsSymbolsCoverageAndTableRowEstimates) {
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{60}, 10.0, 11.0, 12.0, 9.0, 100))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{180}, 11.0, 12.0, 13.0, 10.0, 200))
+      .get();
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{30}, 10.0, 1, 10.5, 2, 10.2, 3))
+      .get();
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{90}, 11.0, 1, 11.5, 2, 11.2, 3))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{70},
+          trading::BUY,
+          10.5,
+          4,
+          0.85,
+          false))
+      .get();
+  _writer
+      ->save_trade(make_trade(
+          stock::NVDA,
+          BASE_TIME + seconds{140},
+          trading::SELL,
+          11.5,
+          4,
+          0.75,
+          false))
+      .get();
+
+  // Populate pg_class.reltuples estimates.
+  pg::unique_conn admin_conn = pg::connect(test_postgres_options());
+  pg::execute(*admin_conn, R"sql(ANALYZE candles, market, trades)sql");
+
+  symbols_metadata symbols = _reader->read_symbols_metadata();
+  std::unordered_map<int32_t, symbol_metadata> by_symbol_id;
+  for (const symbol_metadata& entry : symbols.symbols) {
+    by_symbol_id.emplace(entry.symbol_id, entry);
+  }
+  ASSERT_TRUE(by_symbol_id.contains(static_cast<int32_t>(stock::NVDA)));
+  const symbol_metadata& nvda =
+      by_symbol_id.at(static_cast<int32_t>(stock::NVDA));
+  EXPECT_EQ(nvda.symbol_name, "NVDA");
+  EXPECT_EQ(nvda.min_candle_at, BASE_TIME + seconds{60});
+  EXPECT_EQ(nvda.max_candle_at, BASE_TIME + seconds{180});
+  EXPECT_EQ(nvda.min_market_at, BASE_TIME + seconds{30});
+  EXPECT_EQ(nvda.max_market_at, BASE_TIME + seconds{90});
+  EXPECT_EQ(nvda.min_trade_at, BASE_TIME + seconds{70});
+  EXPECT_EQ(nvda.max_trade_at, BASE_TIME + seconds{140});
+  EXPECT_EQ(nvda.trade_count, 2);
+
+  ASSERT_TRUE(by_symbol_id.contains(static_cast<int32_t>(stock::RIVN)));
+  const symbol_metadata& rivn =
+      by_symbol_id.at(static_cast<int32_t>(stock::RIVN));
+  EXPECT_FALSE(rivn.min_candle_at.has_value());
+  EXPECT_FALSE(rivn.min_market_at.has_value());
+  EXPECT_FALSE(rivn.min_trade_at.has_value());
+  EXPECT_EQ(rivn.trade_count, 0);
+
+  std::unordered_map<std::string, int64_t> estimates;
+  for (const table_row_estimate& estimate : symbols.table_estimates) {
+    estimates.emplace(estimate.table_name, estimate.approx_rows);
+  }
+  EXPECT_EQ(estimates.at("candles"), 2);
+  EXPECT_EQ(estimates.at("market"), 2);
+  EXPECT_EQ(estimates.at("trades"), 2);
+}
+
 TEST_F(PostgresReaderDbTest, UnimplementedQueriesThrowLogicError) {
-  EXPECT_THROW((void)_reader->read_symbols_metadata(), std::logic_error);
   EXPECT_THROW((void)_reader->read_actions_metadata(), std::logic_error);
   EXPECT_THROW((void)_reader->read_schema_metadata(), std::logic_error);
 }
