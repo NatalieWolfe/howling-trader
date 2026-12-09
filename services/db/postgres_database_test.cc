@@ -1,7 +1,6 @@
 #include "services/db/postgres_database.h"
 
 #include <chrono>
-#include <cstdint>
 #include <format>
 #include <memory>
 #include <string>
@@ -16,17 +15,12 @@
 #include "google/protobuf/util/time_util.h"
 #include "libpq/libpq-fe.h"
 #include "services/db/database_test_interface.h"
+#include "services/db/environment.h"
 #include "services/db/pg/connection_options.h"
 #include "services/mock_security.h"
 #include "time/conversion.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
-
-ABSL_FLAG(std::string, pg_host, "localhost", "Hostname for Postgres.");
-ABSL_FLAG(std::uint16_t, pg_port, 5432, "Port for Postgres.");
-ABSL_FLAG(std::string, pg_user, "postgres", "User for Postgres.");
-ABSL_FLAG(std::string, pg_password, "password", "Password for Postgres.");
-ABSL_FLAG(std::string, pg_database, "howling", "Database for Postgres.");
 
 namespace howling {
 namespace {
