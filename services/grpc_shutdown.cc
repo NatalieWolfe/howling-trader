@@ -18,7 +18,8 @@ namespace {
 using ::std::chrono::floor;
 using ::std::chrono::milliseconds;
 using ::std::chrono::system_clock;
-using time_point = system_clock::time_point;
+
+using time_point = ::std::chrono::system_clock::time_point;
 
 time_point compute_shutdown_deadline(milliseconds grace_period) {
   const time_point now = system_clock::now();
