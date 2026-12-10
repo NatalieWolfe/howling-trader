@@ -44,9 +44,8 @@ void run_server() {
 
   if (cancel.is_cancelled()) return;
 
-  database& db = registry::get_service<database>();
   run_oauth_server(
-      db,
+      registry::get_service<database>(),
       security,
       cancel,
       {.grpc_address = absl::GetFlag(FLAGS_grpc_address),
