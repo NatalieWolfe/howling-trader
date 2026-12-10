@@ -94,6 +94,33 @@ cc_library(
 )
 
 cc_library(
+    name = "grpc_shutdown",
+    srcs = ["grpc_shutdown.cc"],
+    hdrs = ["grpc_shutdown.h"],
+    visibility = ["//services:__subpackages__"],
+    deps = [
+        "//signaling:cancellation",
+        "//time:wait",
+        "@abseil-cpp//absl/log",
+        "@grpc//:grpc++",
+    ],
+)
+
+cc_test(
+    name = "grpc_shutdown_test",
+    size = "small",
+    srcs = ["grpc_shutdown_test.cc"],
+    deps = [
+        ":grpc_shutdown",
+        "//logs/testing:log_capture",
+        "//signaling:cancellation",
+        "//signaling:signal_handler",
+        "@googletest//:gtest_main",
+        "@grpc//:grpc++",
+    ],
+)
+
+cc_library(
     name = "market_watch",
     srcs = ["market_watch.cc"],
     hdrs = ["market_watch.h"],
