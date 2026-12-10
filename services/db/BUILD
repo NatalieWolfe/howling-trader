@@ -131,6 +131,7 @@ cc_library(
     name = "sqlite_database",
     srcs = ["sqlite_database.cc"],
     hdrs = ["sqlite_database.h"],
+    visibility = ["//services:__pkg__"],
     deps = [
         ":environment",
         "//data:candle_cc_proto",

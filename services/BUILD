@@ -159,6 +159,25 @@ cc_library(
 )
 
 cc_library(
+    name = "server_shutdown_test_harness",
+    testonly = True,
+    srcs = ["server_shutdown_test_harness.cc"],
+    hdrs = ["server_shutdown_test_harness.h"],
+    visibility = ["//services:__subpackages__"],
+    deps = [
+        ":mock_security",
+        "//environment:runfiles",
+        "//services/db:sqlite_database",
+        "//services/security:bao_server_fake",
+        "//strings:json",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:reflection",
+        "@abseil-cpp//absl/strings",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
     name = "service_base",
     hdrs = ["service_base.h"],
     visibility = ["//visibility:public"],

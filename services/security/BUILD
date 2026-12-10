@@ -51,10 +51,12 @@ cc_library(
     deps = [
         ":bao_client",
         "//net:test_tls_cert",
+        "//strings:json",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/strings",
         "@boost.asio",
         "@boost.beast",
+        "@jsoncpp",
     ],
 )
 
@@ -64,9 +66,11 @@ cc_test(
     srcs = ["bao_server_fake_test.cc"],
     deps = [
         ":bao_server_fake",
+        "//strings:json",
         "@boost.asio",
         "@boost.beast",
         "@googletest//:gtest_main",
+        "@jsoncpp",
         "@openssl//:crypto",
         "@openssl//:ssl",
     ],
