@@ -171,7 +171,9 @@ trading_state load_trading_state(vector<stock::Symbol> symbols) {
       .account_id = account.account_id(),
       .initial_funds = 20'000,
       .available_funds = 20'000};
-  load_positions(api, state, account.account_id());
+  if (absl::GetFlag(FLAGS_use_real_money)) {
+    load_positions(api, state, account.account_id());
+  }
 
   return state;
 }
