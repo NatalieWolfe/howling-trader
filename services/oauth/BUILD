@@ -221,27 +221,59 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "oauth_server",
+    srcs = ["oauth_server.cc"],
+    hdrs = ["oauth_server.h"],
+    deps = [
+        ":auth_service",
+        ":oauth_exchanger_impl",
+        ":oauth_http_service",
+        "//services:database",
+        "//services:grpc_shutdown",
+        "//services:security",
+        "//services/security:certificate_bundle",
+        "//signaling:cancellation",
+        "@abseil-cpp//absl/log",
+        "@boost.asio",
+        "@grpc//:grpc++",
+    ],
+)
+
+cc_test(
+    name = "oauth_server_test",
+    size = "small",
+    srcs = ["oauth_server_test.cc"],
+    deps = [
+        ":oauth_server",
+        "//net:test_tls_cert",
+        "//services:mock_database",
+        "//services:mock_security",
+        "//services/security:certificate_bundle",
+        "//signaling:cancellation",
+        "//signaling:signal_handler",
+        "@boost.asio",
+        "@boost.beast",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_binary(
     name = "server",
     srcs = ["server.cc"],
     deps = [
-        ":auth_service",
         ":notification",
-        ":oauth_exchanger_impl",
-        ":oauth_http_service",
+        ":oauth_server",
         "//api/schwab:configuration",
-        "//api/schwab:connect",
         "//environment:init",
-        "//net:connect",
         "//services:database",
         "//services:security",
         "//services/db:register",
         "//services/registry",
-        "//services/security:certificate_bundle",
         "//services/security:register",
+        "//signaling:cancellation",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
-        "@grpc//:grpc++",
     ],
 )
 

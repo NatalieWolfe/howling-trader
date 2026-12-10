@@ -266,6 +266,11 @@ TEST_F(SchwabOauthCallbackTest, MissingCodeReturnsBadRequest) {
 
 // MARK: GET /status
 
+TEST_F(StatusTest, BoundPortMatchesConfiguredPort) {
+  test_server server;
+  EXPECT_EQ(server.service->bound_port(), server.port);
+}
+
 TEST_F(StatusTest, ReturnsOk) {
   test_server server;
   test_client client{server.port};

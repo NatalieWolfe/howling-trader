@@ -22,6 +22,13 @@ public:
 
   void start();
 
+  /**
+   * @brief Returns the TCP port bound by the HTTP acceptor.
+   *
+   * @return The local endpoint port number.
+   */
+  [[nodiscard]] unsigned short bound_port() const;
+
 private:
   struct implementation;
   std::unique_ptr<implementation> _implementation;

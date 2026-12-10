@@ -289,4 +289,8 @@ void oauth_http_service::start() {
   _implementation->do_accept();
 }
 
+unsigned short oauth_http_service::bound_port() const {
+  return _implementation->acceptor.local_endpoint().port();
+}
+
 } // namespace howling
