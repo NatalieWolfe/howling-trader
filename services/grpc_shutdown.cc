@@ -15,15 +15,16 @@
 namespace howling {
 namespace {
 
-std::chrono::system_clock::time_point
-compute_shutdown_deadline(std::chrono::milliseconds grace_period) {
-  const std::chrono::system_clock::time_point now =
-      std::chrono::system_clock::now();
-  const std::chrono::system_clock::duration max_remaining =
-      std::chrono::system_clock::time_point::max() - now;
-  if (grace_period >=
-      std::chrono::floor<std::chrono::milliseconds>(max_remaining)) {
-    return std::chrono::system_clock::time_point::max();
+using ::std::chrono::floor;
+using ::std::chrono::milliseconds;
+using ::std::chrono::system_clock;
+using time_point = system_clock::time_point;
+
+time_point compute_shutdown_deadline(milliseconds grace_period) {
+  const time_point now = system_clock::now();
+  const system_clock::duration max_remaining = time_point::max() - now;
+  if (grace_period >= floor<milliseconds>(max_remaining)) {
+    return time_point::max();
   }
   return now + grace_period;
 }
@@ -59,10 +60,10 @@ void wait_for_grpc_shutdown(
     grpc::Server& server,
     const cancellation& cancel,
     const grpc_shutdown_options& options) {
-  if (options.poll_interval <= std::chrono::milliseconds::zero()) {
+  if (options.poll_interval <= milliseconds::zero()) {
     throw std::invalid_argument("options.poll_interval must be positive.");
   }
-  if (options.grace_period < std::chrono::milliseconds::zero()) {
+  if (options.grace_period < milliseconds::zero()) {
     throw std::invalid_argument("options.grace_period must not be negative.");
   }
 

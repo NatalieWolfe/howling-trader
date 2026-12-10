@@ -55,18 +55,6 @@ cc_library(
 )
 
 cc_library(
-    name = "mock_token_refresher",
-    testonly = True,
-    hdrs = ["mock_token_refresher.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":authenticate",
-        "//api/schwab:oauth",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
     name = "database",
     hdrs = ["database.h"],
     visibility = ["//visibility:public"],
@@ -79,17 +67,6 @@ cc_library(
         "//data:stock_cc_proto",
         "//data:trade_cc_proto",
         "//services/db/schema:auth_token",
-    ],
-)
-
-cc_library(
-    name = "mock_database",
-    testonly = True,
-    hdrs = ["mock_database.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":database",
-        "@googletest//:gtest",
     ],
 )
 
@@ -136,13 +113,13 @@ cc_library(
 )
 
 cc_library(
-    name = "security",
-    hdrs = ["security.h"],
+    name = "mock_database",
+    testonly = True,
+    hdrs = ["mock_database.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":service_base",
-        "//services/security:certificate_bundle",
-        "@jsoncpp",
+        ":database",
+        "@googletest//:gtest",
     ],
 )
 
@@ -155,6 +132,29 @@ cc_library(
         ":security",
         "//services/security:certificate_bundle",
         "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "mock_token_refresher",
+    testonly = True,
+    hdrs = ["mock_token_refresher.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":authenticate",
+        "//api/schwab:oauth",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "security",
+    hdrs = ["security.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":service_base",
+        "//services/security:certificate_bundle",
+        "@jsoncpp",
     ],
 )
 
