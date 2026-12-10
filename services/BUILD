@@ -55,18 +55,6 @@ cc_library(
 )
 
 cc_library(
-    name = "mock_token_refresher",
-    testonly = True,
-    hdrs = ["mock_token_refresher.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":authenticate",
-        "//api/schwab:oauth",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
     name = "database",
     hdrs = ["database.h"],
     visibility = ["//visibility:public"],
@@ -83,13 +71,29 @@ cc_library(
 )
 
 cc_library(
-    name = "mock_database",
-    testonly = True,
-    hdrs = ["mock_database.h"],
-    visibility = ["//visibility:public"],
+    name = "grpc_shutdown",
+    srcs = ["grpc_shutdown.cc"],
+    hdrs = ["grpc_shutdown.h"],
+    visibility = ["//services:__subpackages__"],
     deps = [
-        ":database",
-        "@googletest//:gtest",
+        "//signaling:cancellation",
+        "//time:wait",
+        "@abseil-cpp//absl/log",
+        "@grpc//:grpc++",
+    ],
+)
+
+cc_test(
+    name = "grpc_shutdown_test",
+    size = "small",
+    srcs = ["grpc_shutdown_test.cc"],
+    deps = [
+        ":grpc_shutdown",
+        "//logs/testing:log_capture",
+        "//signaling:cancellation",
+        "//signaling:signal_handler",
+        "@googletest//:gtest_main",
+        "@grpc//:grpc++",
     ],
 )
 
@@ -109,13 +113,13 @@ cc_library(
 )
 
 cc_library(
-    name = "security",
-    hdrs = ["security.h"],
+    name = "mock_database",
+    testonly = True,
+    hdrs = ["mock_database.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":service_base",
-        "//services/security:certificate_bundle",
-        "@jsoncpp",
+        ":database",
+        "@googletest//:gtest",
     ],
 )
 
@@ -128,6 +132,29 @@ cc_library(
         ":security",
         "//services/security:certificate_bundle",
         "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "mock_token_refresher",
+    testonly = True,
+    hdrs = ["mock_token_refresher.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":authenticate",
+        "//api/schwab:oauth",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "security",
+    hdrs = ["security.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":service_base",
+        "//services/security:certificate_bundle",
+        "@jsoncpp",
     ],
 )
 
