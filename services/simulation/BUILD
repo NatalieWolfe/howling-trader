@@ -1,20 +1,20 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//infrastructure:containers.bzl", "package_binary")
 
 cc_binary(
     name = "server",
     srcs = ["server.cc"],
     deps = [
-        ":service",
+        ":simulation_server",
         "//environment:init",
         "//services:database",
         "//services:security",
         "//services/db:register",
         "//services/registry",
-        "//services/security:certificate_bundle",
         "//services/security:register",
+        "//signaling:cancellation",
+        "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
-        "@grpc//:grpc++",
     ],
 )
 
@@ -45,5 +45,38 @@ cc_library(
         "//trading:metrics",
         "//trading:trading_state",
         "@grpc//:grpc++",
+    ],
+)
+
+cc_library(
+    name = "simulation_server",
+    srcs = ["simulation_server.cc"],
+    hdrs = ["simulation_server.h"],
+    deps = [
+        ":service",
+        "//services:database",
+        "//services:grpc_shutdown",
+        "//services:security",
+        "//services/security:certificate_bundle",
+        "//signaling:cancellation",
+        "@abseil-cpp//absl/log",
+        "@grpc//:grpc++",
+    ],
+)
+
+cc_test(
+    name = "simulation_server_test",
+    size = "small",
+    srcs = ["simulation_server_test.cc"],
+    deps = [
+        ":simulation_server",
+        "//net:test_tls_cert",
+        "//services:database",
+        "//services:mock_database",
+        "//services:mock_security",
+        "//services/security:certificate_bundle",
+        "//signaling:cancellation",
+        "//signaling:signal_handler",
+        "@googletest//:gtest_main",
     ],
 )
