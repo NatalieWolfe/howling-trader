@@ -30,11 +30,9 @@ void run_server() {
   register_database_client();
   if (cancel.is_cancelled()) return;
 
-  security_client& security = registry::get_service<security_client>();
-  database_pool& db_pool = registry::get_service<database_pool>();
   run_simulation_server(
-      db_pool,
-      security,
+      registry::get_service<database_pool>(),
+      registry::get_service<security_client>(),
       cancel,
       {.grpc_address = absl::GetFlag(FLAGS_grpc_address)});
 }
