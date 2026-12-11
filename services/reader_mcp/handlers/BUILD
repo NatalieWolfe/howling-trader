@@ -3,6 +3,31 @@ load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 package(default_visibility = ["//services/reader_mcp:__subpackages__"])
 
 cc_library(
+    name = "actions_resource_handler",
+    srcs = ["actions_resource_handler.cc"],
+    hdrs = ["actions_resource_handler.h"],
+    deps = [
+        "//services/db/reader:reader_db",
+        "//services/mcp:resource_handler",
+        "//strings:json",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "actions_resource_handler_test",
+    srcs = ["actions_resource_handler_test.cc"],
+    deps = [
+        ":actions_resource_handler",
+        "//services/db/reader:mock_reader_db",
+        "//services/db/reader:reader_db",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
     name = "get_candles_handler",
     srcs = ["get_candles_handler.cc"],
     hdrs = ["get_candles_handler.h"],
