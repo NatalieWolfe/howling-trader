@@ -66,7 +66,7 @@ includes, and Bazel conventions.
 - **`infrastructure/` & `grafana/`**: `docker-compose.yml`, `env.example`,
   `Caddyfile`, `caddy/Dockerfile`, `containers.bzl`, `multirun.bzl`,
   `local-*.sh`; `grafana/` provisioning YAML and
-  `dashboards/howling_trading_console.json`.
+  `dashboards/candlestick.json`.
 - **Foundation & config**: `cli/` (ANSI terminal printing), `containers/`
   (`buffered_stream`, `circular_buffer`, `resource_pool`, `vector`),
   `environment/` (`init`, `configuration`, `runfiles`), `files/` (filesystem
