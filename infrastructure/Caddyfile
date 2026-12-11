@@ -42,6 +42,14 @@ den.lupine.farm {
 		reverse_proxy auth_service:8080
 	}
 
+	handle /howling/grafana {
+		reverse_proxy grafana:3000
+	}
+
+	handle /howling/grafana/* {
+		reverse_proxy grafana:3000
+	}
+
 	handle {
 		reverse_proxy auth_service:8080
 	}
