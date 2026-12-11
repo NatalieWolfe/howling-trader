@@ -94,6 +94,52 @@ sh_test(
     ],
 )
 
+cc_binary(
+    name = "candlestick_query_test_bin",
+    testonly = True,
+    srcs = ["candlestick_query_test.cc"],
+    deps = [
+        ":environment",
+        ":postgres_database",
+        "//data:candle_cc_proto",
+        "//data:market_cc_proto",
+        "//data:stock_cc_proto",
+        "//environment:runfiles",
+        "//environment:runfiles_init",
+        "//files",
+        "//services:mock_security",
+        "//services/db/pg:connection",
+        "//services/db/pg:connection_options",
+        "//services/db/pg:query",
+        "//strings:json",
+        "//time:conversion",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:parse",
+        "@abseil-cpp//absl/strings",
+        "@googletest//:gtest",
+        "@jsoncpp",
+        "@postgres//:libpq",
+        "@protobuf",
+        "@protobuf//:duration_cc_proto",
+        "@protobuf//:timestamp_cc_proto",
+    ],
+)
+
+sh_test(
+    name = "candlestick_query_test",
+    srcs = ["run_postgres_database_test.sh"],
+    args = ["$(location :candlestick_query_test_bin)"],
+    data = [
+        ":candlestick_query_test_bin",
+        "//grafana:dashboards",
+    ],
+    tags = [
+        "local",
+        "no-remote",
+        "requires-network",
+    ],
+)
+
 cc_library(
     name = "register",
     srcs = ["register.cc"],
