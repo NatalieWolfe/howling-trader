@@ -55,8 +55,7 @@ decision get_top_decision(const circular_buffer<decision>& decisions) {
 } // namespace
 
 howling_analyzer::howling_analyzer()
-    : _macd1(&aggregations::one_minute), _macd5(&aggregations::five_minute),
-      _macd1_decisions{5}, _macd5_decisions{5} {}
+    : _macd1(&aggregations::one_minute), _macd5(&aggregations::five_minute) {}
 
 decision
 howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
@@ -68,11 +67,12 @@ howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
   decision boll = _bollinger(symbol, data);
   decision profit = _profit(symbol, data);
 
-  _macd1_decisions.push_back(macd1);
-  _macd5_decisions.push_back(macd5);
-  if (_macd5_decisions.size() < 5) return NO_ACTION;
+  auto [itr, inserted] = _macd5_decisions.try_emplace(symbol, 5);
+  circular_buffer<decision>& macd5_decisions = itr->second;
+  macd5_decisions.push_back(macd5);
+  if (macd5_decisions.size() < 5) return NO_ACTION;
 
-  decision top_macd5 = get_top_decision(_macd5_decisions);
+  decision top_macd5 = get_top_decision(macd5_decisions);
 
   if (can_sell(symbol, data)) {
     // Near market close.
