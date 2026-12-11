@@ -104,6 +104,7 @@ cc_binary(
         "//data:candle_cc_proto",
         "//data:market_cc_proto",
         "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
         "//environment:runfiles",
         "//files",
         "//services:mock_security",

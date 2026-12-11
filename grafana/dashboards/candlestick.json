@@ -1,6 +1,49 @@
 {
   "annotations": {
-    "list": []
+    "list": [
+      {
+        "datasource": {
+          "type": "postgres",
+          "uid": "howling-postgres"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#00E676",
+        "name": "Buys",
+        "target": {
+          "datasource": {
+            "type": "postgres",
+            "uid": "howling-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  t.executed_at AT TIME ZONE 'UTC' AS \"time\",\n  'BUY ' || t.quantity || ' @ $' || to_char(t.price, 'FM999999990.00') ||\n    ' (conf ' || to_char(t.confidence * 100.0, 'FM990.0') || '%)' ||\n    CASE WHEN t.dry_run THEN ' [DRY RUN]' ELSE '' END AS \"text\",\n  CASE WHEN t.dry_run THEN 'buy,dry_run' ELSE 'buy,live' END AS \"tags\"\nFROM trades t\nWHERE t.symbol = ${symbol}::INT\n  AND t.action = 2\n  AND t.executed_at >= (to_timestamp($__from / 1000.0) AT TIME ZONE 'UTC')\n  AND t.executed_at <= (to_timestamp($__to / 1000.0) AT TIME ZONE 'UTC')\n  AND (\n    '${trade_mode}' = 'all'\n    OR ('${trade_mode}' = 'live' AND NOT t.dry_run)\n    OR ('${trade_mode}' = 'dry_run' AND t.dry_run)\n  )\nORDER BY t.executed_at ASC;",
+          "refId": "Anno"
+        }
+      },
+      {
+        "datasource": {
+          "type": "postgres",
+          "uid": "howling-postgres"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#FF1744",
+        "name": "Sells",
+        "target": {
+          "datasource": {
+            "type": "postgres",
+            "uid": "howling-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  t.executed_at AT TIME ZONE 'UTC' AS \"time\",\n  'SELL ' || t.quantity || ' @ $' || to_char(t.price, 'FM999999990.00') ||\n    ' (conf ' || to_char(t.confidence * 100.0, 'FM990.0') || '%)' ||\n    CASE WHEN t.dry_run THEN ' [DRY RUN]' ELSE '' END AS \"text\",\n  CASE WHEN t.dry_run THEN 'sell,dry_run' ELSE 'sell,live' END AS \"tags\"\nFROM trades t\nWHERE t.symbol = ${symbol}::INT\n  AND t.action = 3\n  AND t.executed_at >= (to_timestamp($__from / 1000.0) AT TIME ZONE 'UTC')\n  AND t.executed_at <= (to_timestamp($__to / 1000.0) AT TIME ZONE 'UTC')\n  AND (\n    '${trade_mode}' = 'all'\n    OR ('${trade_mode}' = 'live' AND NOT t.dry_run)\n    OR ('${trade_mode}' = 'dry_run' AND t.dry_run)\n  )\nORDER BY t.executed_at ASC;",
+          "refId": "Anno"
+        }
+      }
+    ]
   },
   "editable": false,
   "fiscalYearStartMonth": 0,
@@ -33,6 +76,84 @@
                 "value": "short"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "buy"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Buy"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#00E676",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 8
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sell"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Sell"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "#FF1744",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 8
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -59,6 +180,7 @@
           "volume": "volume"
         },
         "includeAbsChange": true,
+        "includeAllFields": true,
         "includeRelChange": true,
         "includeVolume": true,
         "legend": {
@@ -83,6 +205,28 @@
           "rawQuery": true,
           "rawSql": "WITH params AS MATERIALIZED (\n  SELECT\n    ${symbol}::INT AS symbol_id,\n    (to_timestamp($__from / 1000.0) AT TIME ZONE 'UTC') AS window_start,\n    (to_timestamp($__to / 1000.0) AT TIME ZONE 'UTC') AS window_end,\n    date_trunc('minute', NOW() AT TIME ZONE 'UTC') AS current_minute,\n    CASE\n      WHEN '${bucket}' = '1m'  THEN INTERVAL '1 minute'\n      WHEN '${bucket}' = '5m'  THEN INTERVAL '5 minutes'\n      WHEN '${bucket}' = '15m' THEN INTERVAL '15 minutes'\n      WHEN '${bucket}' = '20m' THEN INTERVAL '20 minutes'\n      WHEN '${bucket}' = '1h'  THEN INTERVAL '1 hour'\n      WHEN '${bucket}' = '1d'  THEN INTERVAL '1 day'\n      ELSE\n        CASE\n          WHEN ($__to - $__from) / 1000.0 <= 14400  THEN INTERVAL '1 minute'\n          WHEN ($__to - $__from) / 1000.0 <= 43200  THEN INTERVAL '5 minutes'\n          WHEN ($__to - $__from) / 1000.0 <= 172800 THEN INTERVAL '20 minutes'\n          WHEN ($__to - $__from) / 1000.0 <= 604800 THEN INTERVAL '1 hour'\n          ELSE INTERVAL '1 day'\n        END\n    END AS step\n),\nfinalized_candles AS (\n  SELECT\n    c.opened_at,\n    c.open,\n    c.high,\n    c.low,\n    c.close,\n    c.volume\n  FROM candles c\n  CROSS JOIN params p\n  WHERE p.window_start <= p.window_end\n    AND c.symbol = p.symbol_id\n    AND c.opened_at >= date_bin(p.step, p.window_start, TIMESTAMP '1970-01-01 00:00:00')\n    AND c.opened_at <= p.window_end\n),\nlive_minutes AS (\n  SELECT\n    date_trunc('minute', m.emitted_at) AS opened_at,\n    (ARRAY_AGG(m.last ORDER BY m.emitted_at ASC))[1] AS open,\n    MAX(m.last) AS high,\n    MIN(m.last) AS low,\n    (ARRAY_AGG(m.last ORDER BY m.emitted_at DESC))[1] AS close,\n    COALESCE(SUM(m.last_lots), 0)::BIGINT AS volume\n  FROM market m\n  CROSS JOIN params p\n  WHERE p.window_start <= p.window_end\n    AND p.window_end >= p.current_minute - INTERVAL '1 minute'\n    AND p.window_start < p.current_minute + INTERVAL '1 minute'\n    AND m.symbol = p.symbol_id\n    AND m.emitted_at >= GREATEST(\n      p.current_minute - INTERVAL '1 minute',\n      date_bin(p.step, p.window_start, TIMESTAMP '1970-01-01 00:00:00')\n    )\n    AND m.emitted_at < p.current_minute + INTERVAL '1 minute'\n    AND m.emitted_at <= p.window_end\n    AND m.last > 0\n    AND NOT EXISTS (\n      SELECT 1\n      FROM candles c\n      WHERE c.symbol = p.symbol_id\n        AND c.opened_at = date_trunc('minute', m.emitted_at)\n    )\n  GROUP BY date_trunc('minute', m.emitted_at)\n),\ncombined_1m AS (\n  SELECT opened_at, open, high, low, close, volume FROM finalized_candles\n  UNION ALL\n  SELECT opened_at, open, high, low, close, volume FROM live_minutes\n)\nSELECT\n  date_bin(p.step, c.opened_at, TIMESTAMP '1970-01-01 00:00:00') AT TIME ZONE 'UTC' AS \"time\",\n  (ARRAY_AGG(c.open ORDER BY c.opened_at ASC))[1]::DOUBLE PRECISION AS \"open\",\n  MAX(c.high)::DOUBLE PRECISION AS \"high\",\n  MIN(c.low)::DOUBLE PRECISION AS \"low\",\n  (ARRAY_AGG(c.close ORDER BY c.opened_at DESC))[1]::DOUBLE PRECISION AS \"close\",\n  COALESCE(SUM(c.volume), 0)::BIGINT AS \"volume\"\nFROM combined_1m c\nCROSS JOIN params p\nGROUP BY 1\nORDER BY 1 ASC;",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "howling-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS MATERIALIZED (\n  SELECT\n    ${symbol}::INT AS symbol_id,\n    (to_timestamp($__from / 1000.0) AT TIME ZONE 'UTC') AS window_start,\n    (to_timestamp($__to / 1000.0) AT TIME ZONE 'UTC') AS window_end,\n    CASE\n      WHEN '${bucket}' = '1m'  THEN INTERVAL '1 minute'\n      WHEN '${bucket}' = '5m'  THEN INTERVAL '5 minutes'\n      WHEN '${bucket}' = '15m' THEN INTERVAL '15 minutes'\n      WHEN '${bucket}' = '20m' THEN INTERVAL '20 minutes'\n      WHEN '${bucket}' = '1h'  THEN INTERVAL '1 hour'\n      WHEN '${bucket}' = '1d'  THEN INTERVAL '1 day'\n      ELSE\n        CASE\n          WHEN ($__to - $__from) / 1000.0 <= 14400  THEN INTERVAL '1 minute'\n          WHEN ($__to - $__from) / 1000.0 <= 43200  THEN INTERVAL '5 minutes'\n          WHEN ($__to - $__from) / 1000.0 <= 172800 THEN INTERVAL '20 minutes'\n          WHEN ($__to - $__from) / 1000.0 <= 604800 THEN INTERVAL '1 hour'\n          ELSE INTERVAL '1 day'\n        END\n    END AS step\n)\nSELECT\n  date_bin(p.step, t.executed_at, TIMESTAMP '1970-01-01 00:00:00') AT TIME ZONE 'UTC' AS \"time\",\n  COALESCE(SUM(t.price * t.quantity) / NULLIF(SUM(t.quantity), 0), AVG(t.price))::DOUBLE PRECISION AS \"buy\"\nFROM trades t\nCROSS JOIN params p\nWHERE p.window_start <= p.window_end\n  AND t.symbol = p.symbol_id\n  AND t.action = 2\n  AND t.executed_at >= date_bin(p.step, p.window_start, TIMESTAMP '1970-01-01 00:00:00')\n  AND t.executed_at <= p.window_end\n  AND (\n    '${trade_mode}' = 'all'\n    OR ('${trade_mode}' = 'live' AND NOT t.dry_run)\n    OR ('${trade_mode}' = 'dry_run' AND t.dry_run)\n  )\nGROUP BY 1\nORDER BY 1 ASC;",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "howling-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH params AS MATERIALIZED (\n  SELECT\n    ${symbol}::INT AS symbol_id,\n    (to_timestamp($__from / 1000.0) AT TIME ZONE 'UTC') AS window_start,\n    (to_timestamp($__to / 1000.0) AT TIME ZONE 'UTC') AS window_end,\n    CASE\n      WHEN '${bucket}' = '1m'  THEN INTERVAL '1 minute'\n      WHEN '${bucket}' = '5m'  THEN INTERVAL '5 minutes'\n      WHEN '${bucket}' = '15m' THEN INTERVAL '15 minutes'\n      WHEN '${bucket}' = '20m' THEN INTERVAL '20 minutes'\n      WHEN '${bucket}' = '1h'  THEN INTERVAL '1 hour'\n      WHEN '${bucket}' = '1d'  THEN INTERVAL '1 day'\n      ELSE\n        CASE\n          WHEN ($__to - $__from) / 1000.0 <= 14400  THEN INTERVAL '1 minute'\n          WHEN ($__to - $__from) / 1000.0 <= 43200  THEN INTERVAL '5 minutes'\n          WHEN ($__to - $__from) / 1000.0 <= 172800 THEN INTERVAL '20 minutes'\n          WHEN ($__to - $__from) / 1000.0 <= 604800 THEN INTERVAL '1 hour'\n          ELSE INTERVAL '1 day'\n        END\n    END AS step\n)\nSELECT\n  date_bin(p.step, t.executed_at, TIMESTAMP '1970-01-01 00:00:00') AT TIME ZONE 'UTC' AS \"time\",\n  COALESCE(SUM(t.price * t.quantity) / NULLIF(SUM(t.quantity), 0), AVG(t.price))::DOUBLE PRECISION AS \"sell\"\nFROM trades t\nCROSS JOIN params p\nWHERE p.window_start <= p.window_end\n  AND t.symbol = p.symbol_id\n  AND t.action = 3\n  AND t.executed_at >= date_bin(p.step, p.window_start, TIMESTAMP '1970-01-01 00:00:00')\n  AND t.executed_at <= p.window_end\n  AND (\n    '${trade_mode}' = 'all'\n    OR ('${trade_mode}' = 'live' AND NOT t.dry_run)\n    OR ('${trade_mode}' = 'dry_run' AND t.dry_run)\n  )\nGROUP BY 1\nORDER BY 1 ASC;",
+          "refId": "C"
         }
       ],
       "title": "${symbol:text} (${bucket})",
@@ -170,6 +314,38 @@
           }
         ],
         "query": "auto, 1m, 5m, 15m, 20m, 1h, 1d",
+        "skipUrlSync": false,
+        "type": "custom"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": "Live",
+          "value": "live"
+        },
+        "hide": 0,
+        "includeAll": false,
+        "label": "Trades",
+        "multi": false,
+        "name": "trade_mode",
+        "options": [
+          {
+            "selected": true,
+            "text": "Live",
+            "value": "live"
+          },
+          {
+            "selected": false,
+            "text": "Dry Run",
+            "value": "dry_run"
+          },
+          {
+            "selected": false,
+            "text": "All",
+            "value": "all"
+          }
+        ],
+        "query": "Live : live, Dry Run : dry_run, All : all",
         "skipUrlSync": false,
         "type": "custom"
       }

@@ -96,6 +96,17 @@ TEST(CandlestickDashboardTest, TemplateVariablesIncludeSymbolAndBucket) {
   }
   EXPECT_THAT(
       bucket_values, ElementsAre("auto", "1m", "5m", "15m", "20m", "1h", "1d"));
+
+  const Json::Value* trade_mode =
+      find_template_variable(dashboard, "trade_mode");
+  ASSERT_NE(trade_mode, nullptr);
+  EXPECT_EQ((*trade_mode)["type"].asString(), "custom");
+  EXPECT_EQ((*trade_mode)["current"]["value"].asString(), "live");
+  std::vector<std::string> mode_values;
+  for (const Json::Value& option : (*trade_mode)["options"]) {
+    mode_values.push_back(option["value"].asString());
+  }
+  EXPECT_THAT(mode_values, ElementsAre("live", "dry_run", "all"));
 }
 
 TEST(CandlestickDashboardTest, SingleCandlestickPanelAndSqlAreConfigured) {
@@ -106,6 +117,7 @@ TEST(CandlestickDashboardTest, SingleCandlestickPanelAndSqlAreConfigured) {
 
   const Json::Value& panel = panels[0];
   EXPECT_EQ(panel["type"].asString(), "candlestick");
+  EXPECT_TRUE(panel["options"]["includeAllFields"].asBool());
 
   const Json::Value& fields = panel["options"]["fields"];
   EXPECT_EQ(fields["open"].asString(), "open");
@@ -115,12 +127,31 @@ TEST(CandlestickDashboardTest, SingleCandlestickPanelAndSqlAreConfigured) {
   EXPECT_EQ(fields["volume"].asString(), "volume");
 
   ASSERT_TRUE(panel["targets"].isArray());
-  ASSERT_GE(panel["targets"].size(), 1u);
-  const Json::Value& target = panel["targets"][0];
-  EXPECT_EQ(target["datasource"]["uid"].asString(), "howling-postgres");
-  EXPECT_EQ(target["format"].asString(), "table");
-  EXPECT_TRUE(target["rawQuery"].asBool());
-  EXPECT_FALSE(target["rawSql"].asString().empty());
+  ASSERT_EQ(panel["targets"].size(), 3u);
+  for (const Json::Value& target : panel["targets"]) {
+    EXPECT_EQ(target["datasource"]["uid"].asString(), "howling-postgres");
+    EXPECT_EQ(target["format"].asString(), "table");
+    EXPECT_TRUE(target["rawQuery"].asBool());
+    EXPECT_FALSE(target["rawSql"].asString().empty());
+  }
+
+  std::vector<std::string> override_fields;
+  for (const Json::Value& ov : panel["fieldConfig"]["overrides"]) {
+    override_fields.push_back(ov["matcher"]["options"].asString());
+  }
+  EXPECT_THAT(override_fields, ElementsAre("volume", "buy", "sell"));
+
+  const Json::Value& annotations = dashboard["annotations"]["list"];
+  ASSERT_TRUE(annotations.isArray());
+  ASSERT_EQ(annotations.size(), 2u);
+  EXPECT_EQ(annotations[0]["name"].asString(), "Buys");
+  EXPECT_EQ(annotations[1]["name"].asString(), "Sells");
+  for (const Json::Value& anno : annotations) {
+    EXPECT_TRUE(anno["enable"].asBool());
+    EXPECT_FALSE(anno["hide"].asBool());
+    EXPECT_EQ(anno["datasource"]["uid"].asString(), "howling-postgres");
+    EXPECT_FALSE(anno["target"]["rawSql"].asString().empty());
+  }
 }
 
 TEST(CandlestickDashboardTest, ProvisioningConfigEnforcesDeclarativeSync) {

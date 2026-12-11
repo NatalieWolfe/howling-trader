@@ -13,6 +13,7 @@
 #include "data/candle.pb.h"
 #include "data/market.pb.h"
 #include "data/stock.pb.h"
+#include "data/trade.pb.h"
 #include "environment/runfiles.h"
 #include "files/files.h"
 #include "google/protobuf/duration.pb.h"
@@ -40,6 +41,7 @@ using ::std::chrono::seconds;
 using ::std::chrono::sys_days;
 using ::std::chrono::system_clock;
 using ::testing::Contains;
+using ::testing::HasSubstr;
 using ::testing::Pair;
 
 constexpr std::string_view DASHBOARD_RUNFILE =
@@ -52,6 +54,17 @@ struct ohlcv_bar {
   double low = 0.0;
   double close = 0.0;
   int64_t volume = 0;
+};
+
+struct trade_point {
+  system_clock::time_point time;
+  double price = 0.0;
+};
+
+struct trade_annotation {
+  system_clock::time_point time;
+  std::string text;
+  std::string tags;
 };
 
 int64_t to_epoch_ms(system_clock::time_point point) {
@@ -90,8 +103,19 @@ protected:
     }
     _candlestick_sql =
         dashboard["panels"][0]["targets"][0]["rawSql"].asString();
+    _buy_points_sql = dashboard["panels"][0]["targets"][1]["rawSql"].asString();
+    _sell_points_sql =
+        dashboard["panels"][0]["targets"][2]["rawSql"].asString();
+    _buy_anno_sql =
+        dashboard["annotations"]["list"][0]["target"]["rawSql"].asString();
+    _sell_anno_sql =
+        dashboard["annotations"]["list"][1]["target"]["rawSql"].asString();
     ASSERT_FALSE(_symbol_sql.empty());
     ASSERT_FALSE(_candlestick_sql.empty());
+    ASSERT_FALSE(_buy_points_sql.empty());
+    ASSERT_FALSE(_sell_points_sql.empty());
+    ASSERT_FALSE(_buy_anno_sql.empty());
+    ASSERT_FALSE(_sell_anno_sql.empty());
   }
 
   void save_candle(
@@ -126,20 +150,57 @@ protected:
     _db->save(tick).get();
   }
 
+  void save_trade(
+      stock::Symbol symbol,
+      system_clock::time_point executed_at,
+      trading::Action action,
+      double price,
+      int64_t quantity,
+      double confidence,
+      bool dry_run) {
+    trading::TradeRecord trade;
+    trade.set_symbol(symbol);
+    *trade.mutable_executed_at() = to_proto(executed_at);
+    trade.set_action(action);
+    trade.set_price(price);
+    trade.set_quantity(quantity);
+    trade.set_confidence(confidence);
+    trade.set_dry_run(dry_run);
+    _db->save_trade(trade).get();
+  }
+
+  std::string bind_vars(
+      std::string_view raw_sql,
+      stock::Symbol symbol,
+      std::string_view bucket,
+      std::string_view trade_mode,
+      system_clock::time_point window_start,
+      system_clock::time_point window_end) {
+    return absl::StrReplaceAll(
+        raw_sql,
+        {
+            {"${symbol}", std::to_string(static_cast<int>(symbol))},
+            {"${bucket}", bucket},
+            {"${trade_mode}", trade_mode},
+            {"$__from", std::to_string(to_epoch_ms(window_start))},
+            {"$__to", std::to_string(to_epoch_ms(window_end))},
+        });
+  }
+
   std::vector<ohlcv_bar> run_candlestick_query(
       stock::Symbol symbol,
       std::string_view bucket,
       system_clock::time_point window_start,
       system_clock::time_point window_end) {
-    std::string sql = absl::StrReplaceAll(
-        _candlestick_sql,
-        {
-            {"${symbol}", std::to_string(static_cast<int>(symbol))},
-            {"${bucket}", bucket},
-            {"$__from", std::to_string(to_epoch_ms(window_start))},
-            {"$__to", std::to_string(to_epoch_ms(window_end))},
-        });
-    pg::query q{*_conn, sql};
+    pg::query q{
+        *_conn,
+        bind_vars(
+            _candlestick_sql,
+            symbol,
+            bucket,
+            "live",
+            window_start,
+            window_end)};
     std::vector<ohlcv_bar> bars;
     while (q.step()) {
       ohlcv_bar bar;
@@ -149,11 +210,53 @@ protected:
     return bars;
   }
 
+  std::vector<trade_point> run_trade_points(
+      std::string_view raw_sql,
+      stock::Symbol symbol,
+      std::string_view bucket,
+      std::string_view trade_mode,
+      system_clock::time_point window_start,
+      system_clock::time_point window_end) {
+    pg::query q{
+        *_conn,
+        bind_vars(
+            raw_sql, symbol, bucket, trade_mode, window_start, window_end)};
+    std::vector<trade_point> points;
+    while (q.step()) {
+      trade_point pt;
+      q.read_all(pt.time, pt.price);
+      points.push_back(pt);
+    }
+    return points;
+  }
+
+  std::vector<trade_annotation> run_trade_annotations(
+      std::string_view raw_sql,
+      stock::Symbol symbol,
+      std::string_view trade_mode,
+      system_clock::time_point window_start,
+      system_clock::time_point window_end) {
+    pg::query q{
+        *_conn,
+        bind_vars(raw_sql, symbol, "1m", trade_mode, window_start, window_end)};
+    std::vector<trade_annotation> annos;
+    while (q.step()) {
+      trade_annotation anno;
+      q.read_all(anno.time, anno.text, anno.tags);
+      annos.push_back(std::move(anno));
+    }
+    return annos;
+  }
+
   mock_security_client _mock_security;
   std::unique_ptr<postgres_database> _db;
   pg::unique_conn _conn;
   std::string _symbol_sql;
   std::string _candlestick_sql;
+  std::string _buy_points_sql;
+  std::string _sell_points_sql;
+  std::string _buy_anno_sql;
+  std::string _sell_anno_sql;
 };
 
 TEST_F(CandlestickQueryTest, SymbolQueryReturnsActiveSymbols) {
@@ -248,6 +351,82 @@ TEST_F(CandlestickQueryTest, LiveMinuteBackfillsFromMarketWithoutDuplicates) {
                   current_minute - minutes{15},
                   current_minute - minutes{5})
                   .empty());
+}
+
+TEST_F(CandlestickQueryTest, TradeMarkersAndAnnotationsFilterByActionAndMode) {
+  const system_clock::time_point start = utc_time(2026, 1, 15, 14, 0);
+  const system_clock::time_point end = start + minutes{10};
+
+  save_trade(
+      stock::NVDA, start + seconds{2}, trading::BUY, 100.0, 10, 0.85, false);
+  save_trade(
+      stock::NVDA,
+      start + minutes{1} + seconds{3},
+      trading::BUY,
+      104.0,
+      5,
+      0.50,
+      true);
+  save_trade(
+      stock::NVDA,
+      start + minutes{2} + seconds{4},
+      trading::SELL,
+      106.5,
+      10,
+      0.92,
+      false);
+  save_trade(
+      stock::NVDA,
+      start + minutes{3} + seconds{1},
+      trading::HOLD,
+      105.0,
+      0,
+      0.20,
+      false);
+
+  // Live mode returns only non-dry-run BUY/SELL trades (excluding HOLD).
+  std::vector<trade_point> live_buys =
+      run_trade_points(_buy_points_sql, stock::NVDA, "1m", "live", start, end);
+  ASSERT_EQ(live_buys.size(), 1u);
+  EXPECT_EQ(live_buys[0].time, start);
+  EXPECT_DOUBLE_EQ(live_buys[0].price, 100.0);
+
+  std::vector<trade_point> live_sells =
+      run_trade_points(_sell_points_sql, stock::NVDA, "1m", "live", start, end);
+  ASSERT_EQ(live_sells.size(), 1u);
+  EXPECT_EQ(live_sells[0].time, start + minutes{2});
+  EXPECT_DOUBLE_EQ(live_sells[0].price, 106.5);
+
+  // Dry-run mode isolates simulated trades; All mode combines them into 5m
+  // VWAP.
+  std::vector<trade_point> dry_buys = run_trade_points(
+      _buy_points_sql, stock::NVDA, "1m", "dry_run", start, end);
+  ASSERT_EQ(dry_buys.size(), 1u);
+  EXPECT_DOUBLE_EQ(dry_buys[0].price, 104.0);
+
+  std::vector<trade_point> all_buys_5m =
+      run_trade_points(_buy_points_sql, stock::NVDA, "5m", "all", start, end);
+  ASSERT_EQ(all_buys_5m.size(), 1u);
+  EXPECT_EQ(all_buys_5m[0].time, start);
+  EXPECT_NEAR(all_buys_5m[0].price, (100.0 * 10 + 104.0 * 5) / 15.0, 1e-6);
+
+  // Annotations retain exact execution timestamps, price/qty/conf text, & tags.
+  std::vector<trade_annotation> buy_annos =
+      run_trade_annotations(_buy_anno_sql, stock::NVDA, "all", start, end);
+  ASSERT_EQ(buy_annos.size(), 2u);
+  EXPECT_EQ(buy_annos[0].time, start + seconds{2});
+  EXPECT_THAT(buy_annos[0].text, HasSubstr("BUY 10 @ $100.00"));
+  EXPECT_THAT(buy_annos[0].text, HasSubstr("85.0%"));
+  EXPECT_EQ(buy_annos[0].tags, "buy,live");
+  EXPECT_THAT(buy_annos[1].text, HasSubstr("[DRY RUN]"));
+  EXPECT_EQ(buy_annos[1].tags, "buy,dry_run");
+
+  std::vector<trade_annotation> sell_annos =
+      run_trade_annotations(_sell_anno_sql, stock::NVDA, "live", start, end);
+  ASSERT_EQ(sell_annos.size(), 1u);
+  EXPECT_EQ(sell_annos[0].time, start + minutes{2} + seconds{4});
+  EXPECT_THAT(sell_annos[0].text, HasSubstr("SELL 10 @ $106.50"));
+  EXPECT_EQ(sell_annos[0].tags, "sell,live");
 }
 
 } // namespace
