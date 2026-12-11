@@ -125,7 +125,12 @@ std::unique_ptr<analyzer> load_analyzer(const Analyzer& opts) {
           period_member(opts.atr().candle_period()), atr_options);
     }
     case Analyzer::BOLLINGER: {
-      return std::make_unique<bollinger_analyzer>();
+      bollinger_analyzer::options bollinger_options;
+      if (opts.bollinger().confidence_scaler() != 0.0) {
+        bollinger_options.confidence_scaler =
+            opts.bollinger().confidence_scaler();
+      }
+      return std::make_unique<bollinger_analyzer>(bollinger_options);
     }
     case Analyzer::CMF: {
       const Analyzer::Cmf& config = opts.cmf();

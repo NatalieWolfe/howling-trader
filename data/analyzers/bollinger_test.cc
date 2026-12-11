@@ -1,11 +1,14 @@
 #include "data/analyzers/bollinger.h"
 
 #include <limits>
+#include <memory>
 #include <stdexcept>
 
 #include "data/aggregate.h"
 #include "data/analyzer.h"
+#include "data/analyzer.pb.h"
 #include "data/candle.pb.h"
+#include "data/load_analyzer.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 #include "gtest/gtest.h"
@@ -209,6 +212,39 @@ TEST(BollingerAnalyzerTest, CustomConfidenceScalerScalesOutput) {
   const decision result = analyzer.analyze(stock::AAPL, state);
   EXPECT_EQ(result.act, action::BUY);
   EXPECT_NEAR(result.confidence, 0.5, 1e-9);
+}
+
+TEST(BollingerAnalyzerTest, LoadAnalyzerSupportsStringAndProto) {
+  std::unique_ptr<analyzer> by_name = load_analyzer("bollinger");
+  ASSERT_NE(by_name, nullptr);
+
+  trading_state state{};
+  state.available_funds = 10000.0;
+  seed_nineteen_candles(state, stock::AAPL);
+  add_next_minute(state.market[stock::AAPL], make_candle(101.0, 101.0, 97.75));
+
+  // Default proto uses confidence_scaler = 1.0 -> 0.25 confidence.
+  Analyzer default_proto;
+  default_proto.mutable_bollinger();
+  std::unique_ptr<analyzer> default_loaded = load_analyzer(default_proto);
+  ASSERT_NE(default_loaded, nullptr);
+  const decision default_result = default_loaded->analyze(stock::AAPL, state);
+  EXPECT_EQ(default_result.act, action::BUY);
+  EXPECT_NEAR(default_result.confidence, 0.25, 1e-9);
+
+  // Custom proto scales confidence by 2.0 -> 0.50 confidence.
+  Analyzer custom_proto;
+  custom_proto.mutable_bollinger()->set_confidence_scaler(2.0);
+  std::unique_ptr<analyzer> custom_loaded = load_analyzer(custom_proto);
+  ASSERT_NE(custom_loaded, nullptr);
+  const decision custom_result = custom_loaded->analyze(stock::AAPL, state);
+  EXPECT_EQ(custom_result.act, action::BUY);
+  EXPECT_NEAR(custom_result.confidence, 0.5, 1e-9);
+
+  // Invalid negative scaler throws std::invalid_argument.
+  Analyzer invalid_proto;
+  invalid_proto.mutable_bollinger()->set_confidence_scaler(-1.0);
+  EXPECT_THROW((void)load_analyzer(invalid_proto), std::invalid_argument);
 }
 
 } // namespace
