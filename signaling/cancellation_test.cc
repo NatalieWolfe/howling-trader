@@ -1,8 +1,11 @@
 #include "signaling/cancellation.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <functional>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -243,6 +246,82 @@ TEST(CancellationTest, OnCancelLogsErrorsWhenCallbackThrows) {
       ElementsAre(
           HasSubstr("Cancellation callback threw exception: callback failed"),
           HasSubstr("Cancellation callback threw an unknown exception.")));
+}
+
+TEST(CancellationTest, OnCancelFiresOnProcessSignalAndPropagatesToChildren) {
+  ensure_initialized();
+  signal_reset_guard guard;
+
+  cancellation parent;
+  cancellation child = cancellation::with_parent(parent);
+
+  std::mutex mutex;
+  std::condition_variable cv;
+  int parent_cb_count = 0;
+  int child_cb_count = 0;
+
+  cancellation::callback_registration parent_reg = parent.on_cancel([&]() {
+    {
+      std::lock_guard lock(mutex);
+      ++parent_cb_count;
+    }
+    cv.notify_all();
+  });
+  cancellation::callback_registration child_reg =
+      const_ref(child).on_cancel([&]() {
+        {
+          std::lock_guard lock(mutex);
+          ++child_cb_count;
+        }
+        cv.notify_all();
+      });
+
+  ASSERT_EQ(std::raise(SIGTERM), 0);
+  {
+    std::unique_lock lock(mutex);
+    ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(2), [&]() {
+      return parent_cb_count == 1 && child_cb_count == 1;
+    }));
+  }
+
+  // Calling cancel() afterward must not invoke callbacks a second time.
+  parent.cancel();
+  {
+    std::lock_guard lock(mutex);
+    EXPECT_EQ(parent_cb_count, 1);
+    EXPECT_EQ(child_cb_count, 1);
+  }
+}
+
+TEST(CancellationTest, OnCancelDoesNotFireOnProcessSignalAfterUnregister) {
+  ensure_initialized();
+  signal_reset_guard guard;
+
+  cancellation token;
+  std::atomic<int> unregistered_count{0};
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool active_called = false;
+
+  cancellation::callback_registration removed_reg = token.on_cancel(
+      [&]() { unregistered_count.fetch_add(1, std::memory_order_relaxed); });
+  removed_reg.unregister();
+
+  cancellation::callback_registration active_reg = token.on_cancel([&]() {
+    {
+      std::lock_guard lock(mutex);
+      active_called = true;
+    }
+    cv.notify_all();
+  });
+
+  ASSERT_EQ(std::raise(SIGINT), 0);
+  {
+    std::unique_lock lock(mutex);
+    ASSERT_TRUE(cv.wait_for(
+        lock, std::chrono::seconds(2), [&]() { return active_called; }));
+  }
+  EXPECT_EQ(unregistered_count.load(std::memory_order_relaxed), 0);
 }
 
 } // namespace
