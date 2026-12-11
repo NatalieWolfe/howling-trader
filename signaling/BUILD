@@ -27,6 +27,7 @@ cc_library(
     srcs = ["signal_handler.cc"],
     hdrs = ["signal_handler.h"],
     visibility = ["//visibility:public"],
+    deps = ["@abseil-cpp//absl/log"],
 )
 
 cc_test(
@@ -34,6 +35,7 @@ cc_test(
     srcs = ["signal_handler_test.cc"],
     deps = [
         ":signal_handler",
+        "//logs/testing:log_capture",
         "@googletest//:gtest_main",
     ],
 )
