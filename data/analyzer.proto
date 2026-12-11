@@ -40,7 +40,11 @@ message Analyzer {
     // Required. Aggregation candle timeframe to evaluate ATR on.
     Period candle_period = 4;
   }
-  message Bollinger {}
+  message Bollinger {
+    // Optional. Multiplier applied to standard-deviation distance beyond the
+    // 2-stddev Bollinger band for confidence scaling. Default 1.0.
+    double confidence_scaler = 1;
+  }
   message Cmf {
     // Required. Aggregation period to sample.
     Period period = 1;

@@ -40,9 +40,28 @@ cc_library(
     srcs = ["bollinger.cc"],
     hdrs = ["bollinger.h"],
     deps = [
+        "//data:aggregate",
         "//data:analyzer",
+        "//data:analyzer_utils",
         "//data:stock_cc_proto",
         "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "bollinger_test",
+    size = "small",
+    srcs = ["bollinger_test.cc"],
+    deps = [
+        ":bollinger",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
 
