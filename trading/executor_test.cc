@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <latch>
 #include <limits>
 #include <optional>
 #include <thread>
@@ -168,9 +169,16 @@ TEST(ExecutorTest, ConcurrentUpdateMarketAndTradesAreThreadSafe) {
   executor exec{state, executor::disable_real_money};
   metrics m{.name = "Concurrent", .initial_funds = state.initial_funds};
 
+  std::latch threads_ready{2};
   std::atomic<bool> reader_done{false};
   std::jthread writer([&]() {
-    int iteration = 0;
+    // Publish an initial valid quote before synchronizing so the reader always
+    // observes at least one tradable symbol regardless of thread scheduling,
+    // while leaving the remaining symbols to be inserted concurrently.
+    exec.update_market(make_market(SYMBOLS[0], 50.0, 10, 50.5, 10, 50.25, 5));
+    threads_ready.arrive_and_wait();
+
+    int iteration = 1;
     while (!reader_done.load(std::memory_order_acquire) ||
            iteration < READER_ITERATIONS) {
       const stock::Symbol symbol = SYMBOLS[iteration % SYMBOLS.size()];
@@ -200,6 +208,7 @@ TEST(ExecutorTest, ConcurrentUpdateMarketAndTradesAreThreadSafe) {
   int executed_buys = 0;
   int executed_sells = 0;
   std::jthread reader([&]() {
+    threads_ready.arrive_and_wait();
     for (int i = 0; i < READER_ITERATIONS; ++i) {
       const stock::Symbol symbol = SYMBOLS[i % SYMBOLS.size()];
       if (std::optional<trading_state::position> bought = exec.buy(symbol, m);
