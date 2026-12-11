@@ -32,6 +32,7 @@ cc_library(
     name = "http_server",
     srcs = ["http_server.cc"],
     hdrs = ["http_server.h"],
+    visibility = ["//services/reader_mcp:__subpackages__"],
     deps = [
         ":dispatcher",
         "//strings:format",
