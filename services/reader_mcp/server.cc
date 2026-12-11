@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <format>
@@ -9,8 +8,6 @@
 #include "absl/flags/flag.h"
 #include "absl/log/log.h"
 #include "boost/asio/io_context.hpp"
-#include "boost/asio/steady_timer.hpp"
-#include "boost/system/error_code.hpp"
 #include "environment/init.h"
 #include "services/db/environment.h"
 #include "services/db/reader/reader_db.h"
@@ -30,26 +27,6 @@ ABSL_FLAG(
 
 namespace howling::reader_mcp {
 namespace {
-
-constexpr std::chrono::milliseconds SHUTDOWN_POLL_INTERVAL{50};
-
-void schedule_shutdown_poll(
-    boost::asio::steady_timer& timer,
-    boost::asio::io_context& io_context,
-    const cancellation& cancel) {
-  timer.expires_after(SHUTDOWN_POLL_INTERVAL);
-  timer.async_wait(
-      [&timer, &io_context, &cancel](const boost::system::error_code& error) {
-        if (error) return;
-        if (cancel.is_cancelled()) {
-          LOG(INFO) << "Received signal " << cancel.received_signal()
-                    << ", shutting down reader MCP server.";
-          io_context.stop();
-          return;
-        }
-        schedule_shutdown_poll(timer, io_context, cancel);
-      });
-}
 
 void run_server() {
   const int port = absl::GetFlag(FLAGS_port);
@@ -85,21 +62,19 @@ void run_server() {
           .worker_threads = worker_threads});
 
   const cancellation::callback_registration cancel_registration =
-      cancel.on_cancel([&io_context]() { io_context.stop(); });
-  boost::asio::steady_timer shutdown_poll_timer(io_context);
+      cancel.on_cancel([&io_context, &cancel]() {
+        LOG(INFO) << "Received signal " << cancel.received_signal()
+                  << ", shutting down reader MCP server.";
+        io_context.stop();
+      });
 
-  if (cancel.is_cancelled()) {
-    LOG(INFO) << "Received signal " << cancel.received_signal()
-              << " during startup, skipping serve loop.";
-  } else {
+  if (!cancel.is_cancelled()) {
     server.start();
-    schedule_shutdown_poll(shutdown_poll_timer, io_context, cancel);
     LOG(INFO) << "Reader MCP HTTP server listening on "
               << absl::GetFlag(FLAGS_bind_address) << ":" << server.bound_port()
               << " with " << worker_threads << " worker thread(s).";
     io_context.run();
   }
-  shutdown_poll_timer.cancel();
   server.stop();
   LOG(INFO) << "Reader MCP server stopped cleanly.";
 }
