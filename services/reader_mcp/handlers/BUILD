@@ -63,6 +63,36 @@ cc_test(
 )
 
 cc_library(
+    name = "get_trades_handler",
+    srcs = ["get_trades_handler.cc"],
+    hdrs = ["get_trades_handler.h"],
+    deps = [
+        ":validation",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:format",
+        "//strings:json",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "get_trades_handler_test",
+    srcs = ["get_trades_handler_test.cc"],
+    deps = [
+        ":get_trades_handler",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//services/db/reader:mock_reader_db",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
     name = "validation",
     srcs = ["validation.cc"],
     hdrs = ["validation.h"],
