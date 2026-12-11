@@ -107,8 +107,10 @@ public:
   /**
    * @brief Registers a callback to be invoked immediately upon cancellation.
    *
-   * If is_cancelled() is already true, invokes callback synchronously and
-   * returns an empty registration.
+   * Fires when cancel() is called on this handle or an ancestor, or
+   * asynchronously when a process shutdown signal (SIGINT / SIGTERM) is
+   * received. If is_cancelled() is already true, invokes callback synchronously
+   * and returns an empty registration.
    *
    * @throws std::invalid_argument if callback is empty.
    */
@@ -128,6 +130,7 @@ private:
   mutable std::mutex _mutex;
   mutable std::vector<std::weak_ptr<callback_entry>> _callbacks;
   callback_registration _parent_registration;
+  signal_handler::callback_registration _signal_registration;
 };
 
 } // namespace howling

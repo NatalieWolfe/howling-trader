@@ -102,6 +102,7 @@ void cancellation::callback_registration::unregister() noexcept {
 cancellation::cancellation() : cancellation(nullptr) {}
 
 cancellation::~cancellation() {
+  _signal_registration.unregister();
   _parent_registration.unregister();
 }
 
@@ -115,6 +116,11 @@ cancellation::cancellation(const cancellation* parent) : _parent(parent) {
   if (_parent != nullptr) {
     _parent_registration =
         _parent->_register_child_callback([this]() { _notify_cancelled(); });
+  }
+  if (_signal_handler != nullptr &&
+      (_parent == nullptr || _parent->_signal_handler == nullptr)) {
+    _signal_registration =
+        _signal_handler->on_signal([this](int) { _notify_cancelled(); });
   }
 }
 
