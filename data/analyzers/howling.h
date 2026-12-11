@@ -1,5 +1,7 @@
 #pragma once
 
+#include <unordered_map>
+
 #include "containers/circular_buffer.h"
 #include "data/analyzer.h"
 #include "data/analyzers/bollinger.h"
@@ -27,8 +29,7 @@ private:
   macd_crossover_analyzer _macd5;
   profit_analyzer _profit;
 
-  circular_buffer<decision> _macd1_decisions;
-  circular_buffer<decision> _macd5_decisions;
+  std::unordered_map<stock::Symbol, circular_buffer<decision>> _macd5_decisions;
 };
 
 } // namespace howling

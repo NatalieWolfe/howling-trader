@@ -157,6 +157,22 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "howling_test",
+    size = "small",
+    srcs = ["howling_test.cc"],
+    deps = [
+        ":howling",
+        ":macd",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:candle_cc_proto",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "market_hours",
     srcs = ["market_hours.cc"],
