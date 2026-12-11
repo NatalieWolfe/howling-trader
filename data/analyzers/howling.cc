@@ -105,7 +105,7 @@ howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
 
     // Bollinger oversold + MACD turning up.
     if (boll.act == action::BUY && boll.confidence > required_confidence(0.0) &&
-        macd1.confidence > 0.05) {
+        macd1.act == action::BUY && macd1.confidence > 0.05) {
       return boll;
     }
 

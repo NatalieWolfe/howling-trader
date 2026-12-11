@@ -4,6 +4,8 @@
 
 #include "data/aggregate.h"
 #include "data/analyzer.h"
+#include "data/analyzers/bollinger.h"
+#include "data/analyzers/macd.h"
 #include "data/candle.pb.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
@@ -27,14 +29,18 @@ system_clock::time_point make_et_time(int hour_et, int minute_et) {
       minutes{minute_et};
 }
 
-Candle make_candle(double close) {
+Candle make_candle(double close, double high, double low) {
   Candle candle;
   candle.set_open(close);
-  candle.set_high(close + 0.01);
-  candle.set_low(close - 0.01);
+  candle.set_high(high);
+  candle.set_low(low);
   candle.set_close(close);
   candle.set_volume(100);
   return candle;
+}
+
+Candle make_candle(double close) {
+  return make_candle(close, close + 0.01, close - 0.01);
 }
 
 TEST(HowlingAnalyzerTest, WarmupIsTrackedIndependentlyPerSymbol) {
@@ -244,6 +250,92 @@ TEST(
 
   EXPECT_EQ(last_decision.act, action::SELL);
   EXPECT_GT(last_decision.confidence, 0.8);
+}
+
+TEST(HowlingAnalyzerTest, BearishMacdCrossUnderDoesNotTriggerBollingerBuy) {
+  howling_analyzer analyzer;
+  trading_state state{};
+  state.available_funds = 10000.0;
+
+  // Rise gently so 1m MACD delta is positive, then drop sharply on the final
+  // bar so both:
+  // - 1m MACD crosses under -> HOLD (since flat) with confidence > 0.05.
+  // - Candle low breaches the lower 20m Bollinger band -> Bollinger BUY.
+  constexpr int TOTAL_BARS = 25;
+  const system_clock::time_point end_time = make_et_time(11, 30);
+
+  decision last_decision = NO_ACTION;
+  for (int i = 0; i < TOTAL_BARS; ++i) {
+    state.time_now.store(end_time - minutes{TOTAL_BARS - 1 - i});
+
+    double close = 100.0;
+    double low = 99.99;
+    if (i >= 10 && i < TOTAL_BARS - 1) {
+      close = 100.0 + 0.05 * static_cast<double>(i - 9);
+      low = close - 0.01;
+    } else if (i == TOTAL_BARS - 1) {
+      close = 98.0;
+      low = 95.0;
+    }
+
+    add_next_minute(
+        state.market[stock::AAPL], make_candle(close, close + 0.01, low));
+    last_decision = analyzer.analyze(stock::AAPL, state);
+  }
+
+  // Confirm preconditions: Bollinger signaled BUY and MACD1 emitted a bearish
+  // cross-under (HOLD while flat) with confidence > 0.05.
+  bollinger_analyzer boll_check;
+  macd_crossover_analyzer macd1_check(&aggregations::one_minute);
+  ASSERT_EQ(boll_check.analyze(stock::AAPL, state).act, action::BUY);
+  const decision macd1_result = macd1_check.analyze(stock::AAPL, state);
+  ASSERT_EQ(macd1_result.act, action::HOLD);
+  ASSERT_GT(macd1_result.confidence, 0.05);
+
+  // Must NOT buy into a bearish MACD cross-under.
+  EXPECT_EQ(last_decision.act, action::NO_ACTION);
+}
+
+TEST(HowlingAnalyzerTest, BullishMacdCrossoverConfirmsBollingerBuy) {
+  howling_analyzer analyzer;
+  trading_state state{};
+  state.available_funds = 10000.0;
+
+  // Drift down slightly to push MACD1 negative, then bounce modestly on the
+  // final bar with a deep lower wick breaching the lower Bollinger band so
+  // MACD1 crosses bullish with confidence in (0.05, 0.10] (below the standalone
+  // MACD buy threshold of 0.10, isolating the Bollinger BUY branch).
+  constexpr int TOTAL_BARS = 25;
+  const system_clock::time_point end_time = make_et_time(11, 30);
+
+  decision last_decision = NO_ACTION;
+  for (int i = 0; i < TOTAL_BARS; ++i) {
+    state.time_now.store(end_time - minutes{TOTAL_BARS - 1 - i});
+
+    double close = 100.0;
+    double low = 99.99;
+    if (i >= 10 && i < TOTAL_BARS - 1) {
+      close = 100.0 - 0.01 * static_cast<double>(i - 9);
+      low = close - 0.01;
+    } else if (i == TOTAL_BARS - 1) {
+      close = 100.0 - 0.01 * 14.0 + 0.25;
+      low = 95.0;
+    }
+
+    add_next_minute(
+        state.market[stock::AAPL], make_candle(close, close + 0.01, low));
+    last_decision = analyzer.analyze(stock::AAPL, state);
+  }
+
+  bollinger_analyzer boll_check;
+  macd_crossover_analyzer macd1_check(&aggregations::one_minute);
+  ASSERT_EQ(boll_check.analyze(stock::AAPL, state).act, action::BUY);
+  const decision macd1_result = macd1_check.analyze(stock::AAPL, state);
+  ASSERT_EQ(macd1_result.act, action::BUY);
+  ASSERT_GT(macd1_result.confidence, 0.05);
+  ASSERT_LE(macd1_result.confidence, 0.1);
+
+  EXPECT_EQ(last_decision.act, action::BUY);
 }
 
 } // namespace
