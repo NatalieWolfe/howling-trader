@@ -22,10 +22,9 @@ cc_test(
     ],
     deps = [
         "//environment:runfiles",
-        "//environment:runfiles_init",
         "//files",
         "//strings:json",
-        "@googletest//:gtest",
+        "@googletest//:gtest_main",
         "@jsoncpp",
     ],
 )

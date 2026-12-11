@@ -4,7 +4,6 @@
 #include <vector>
 
 #include "environment/runfiles.h"
-#include "environment/runfiles_init.h"
 #include "files/files.h"
 #include "strings/json.h"
 #include "gmock/gmock.h"
@@ -133,9 +132,3 @@ TEST(CandlestickDashboardTest, ProvisioningConfigEnforcesDeclarativeSync) {
 
 } // namespace
 } // namespace howling
-
-int main(int argc, char** argv) {
-  howling::initialize_runfiles(argv[0]);
-  testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-}
