@@ -59,8 +59,12 @@ howling_analyzer::howling_analyzer()
 
 decision
 howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
-  auto market_hours = _market_hours(symbol, data);
-  if (market_hours.confidence >= 0.98) return market_hours;
+  const decision market_hours = _market_hours(symbol, data);
+  // Hold off on all trading before 10:00 AM ET or outside regular market hours.
+  if (data.market_hour() < 10 || !data.market_is_open()) return market_hours;
+  // Force-liquidate remaining positions once market_hours signals SELL
+  // (3:30 PM ET onward).
+  if (market_hours.act == action::SELL) return market_hours;
 
   decision macd1 = _macd1(symbol, data);
   decision macd5 = _macd5(symbol, data);
@@ -75,11 +79,6 @@ howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
   decision top_macd5 = get_top_decision(macd5_decisions);
 
   if (can_sell(symbol, data)) {
-    // Near market close.
-    if (market_hours.act == action::SELL && market_hours.confidence > 0.5) {
-      return market_hours;
-    }
-
     // Profit taking - lock in gains if profit is substantial.
     if (profit.act == action::SELL && profit.confidence > 0.8) return profit;
 
@@ -94,13 +93,27 @@ howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
     }
   }
 
-  if (can_buy(symbol, data)) {
+  // Taper buy confidence from 2:00 PM to 3:00 PM ET (requiring progressively
+  // higher signal confidence) and block all new buys from 3:00 PM ET onward.
+  const bool buys_blocked =
+      market_hours.act == action::HOLD && market_hours.confidence >= 1.0;
+  if (!buys_blocked && can_buy(symbol, data)) {
+    const double buy_taper =
+        market_hours.act == action::HOLD ? market_hours.confidence : 0.0;
+    const auto required_confidence = [buy_taper](double base_threshold) {
+      return base_threshold + buy_taper * (1.0 - base_threshold);
+    };
+
     // Bollinger oversold + MACD turning up.
-    if (boll.act == action::BUY && macd1.confidence > 0.05) return boll;
+    if (boll.act == action::BUY && boll.confidence > required_confidence(0.0) &&
+        macd1.confidence > 0.05) {
+      return boll;
+    }
 
     // MACD 1m crossover buy, confirmed by 5m trend and NOT overbought.
     // Only buy if we aren't already near the upper Bollinger band.
-    if (macd1.act == action::BUY && macd1.confidence > 0.1 &&
+    if (macd1.act == action::BUY &&
+        macd1.confidence > required_confidence(0.1) &&
         top_macd5.act != action::SELL && boll.act != action::SELL) {
       return macd1;
     }

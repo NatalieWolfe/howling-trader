@@ -185,6 +185,19 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "market_hours_test",
+    size = "small",
+    srcs = ["market_hours_test.cc"],
+    deps = [
+        ":market_hours",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "macd",
     srcs = ["macd.cc"],

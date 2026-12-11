@@ -128,5 +128,123 @@ TEST(HowlingAnalyzerTest, BearishMacd5OnOneSymbolDoesNotBlockBuyOnAnother) {
   EXPECT_GT(nvda_final.confidence, 0.1);
 }
 
+// Seeds a warmed-up howling_analyzer and trading_state where the final candle
+// lands at (target_hour_et, target_minute_et) and produces a 1-minute MACD
+// bullish crossover whose confidence scales with `jump_size`.
+decision run_macd_crossover_at(
+    int target_hour_et, int target_minute_et, double jump_size) {
+  howling_analyzer analyzer;
+  trading_state state{};
+  state.available_funds = 10000.0;
+
+  // 25 bars: 10 flat bars at 100, 14 gentle decline bars to push MACD delta
+  // slightly negative, then 1 upward jump bar that crosses MACD positive.
+  constexpr int TOTAL_BARS = 25;
+  const system_clock::time_point target_time =
+      make_et_time(target_hour_et, target_minute_et);
+
+  decision last_decision = NO_ACTION;
+  for (int i = 0; i < TOTAL_BARS; ++i) {
+    const int bars_before_end = TOTAL_BARS - 1 - i;
+    state.time_now.store(target_time - minutes{bars_before_end});
+
+    double close = 100.0;
+    if (i >= 10 && i < TOTAL_BARS - 1) {
+      close = 100.0 - 0.05 * static_cast<double>(i - 9);
+    } else if (i == TOTAL_BARS - 1) {
+      close = 100.0 - 0.05 * 14.0 + jump_size;
+    }
+
+    add_next_minute(state.market[stock::AAPL], make_candle(close));
+    last_decision = analyzer.analyze(stock::AAPL, state);
+  }
+  return last_decision;
+}
+
+TEST(HowlingAnalyzerTest, TapersLateDayBuyConfidenceBetweenTwoPmAndThreePm) {
+  // Verify a moderate jump produces a mid-range BUY confidence (~0.30) during
+  // regular mid-day hours (1:30 PM ET).
+  const decision midday_moderate = run_macd_crossover_at(13, 30, 1.5);
+  ASSERT_EQ(midday_moderate.act, action::BUY);
+  ASSERT_GT(midday_moderate.confidence, 0.15);
+  ASSERT_LT(midday_moderate.confidence, 0.50);
+
+  // At 2:00 PM ET (taper = 0.0), the same moderate buy is still allowed.
+  const decision two_pm_moderate = run_macd_crossover_at(14, 0, 1.5);
+  EXPECT_EQ(two_pm_moderate.act, action::BUY);
+
+  // At 2:30 PM ET (taper = 0.5, required confidence > 0.55), the moderate buy
+  // is filtered out while a high-confidence buy still passes.
+  const decision two_thirty_moderate = run_macd_crossover_at(14, 30, 1.5);
+  EXPECT_EQ(two_thirty_moderate.act, action::NO_ACTION);
+
+  const decision two_thirty_strong = run_macd_crossover_at(14, 30, 5.0);
+  EXPECT_EQ(two_thirty_strong.act, action::BUY);
+  EXPECT_GT(two_thirty_strong.confidence, 0.55);
+}
+
+TEST(HowlingAnalyzerTest, BlocksAllBuysAtAndAfterThreePm) {
+  // Even a max-confidence (1.0) buy signal is blocked at 3:00 PM and 3:15 PM.
+  const decision at_3pm = run_macd_crossover_at(15, 0, 10.0);
+  EXPECT_EQ(at_3pm.act, action::NO_ACTION);
+
+  const decision at_315pm = run_macd_crossover_at(15, 15, 10.0);
+  EXPECT_EQ(at_315pm.act, action::NO_ACTION);
+}
+
+TEST(
+    HowlingAnalyzerTest,
+    DoesNotForceSellBeforeThreeThirtyAndForceSellsAtThreeThirty) {
+  howling_analyzer analyzer;
+  trading_state state{};
+  state.available_funds = 10000.0;
+  // Hold a flat-P&L position so profit/MACD/Bollinger do not trigger a sell.
+  state.positions[stock::AAPL].push_back(
+      {.symbol = stock::AAPL, .price = 100.0, .quantity = 5});
+
+  // Warm up 20 flat bars ending at 3:15 PM ET (15:15).
+  const system_clock::time_point wind_down_time = make_et_time(15, 15);
+  for (int i = 0; i < 20; ++i) {
+    state.time_now.store(wind_down_time - minutes{19 - i});
+    add_next_minute(state.market[stock::AAPL], make_candle(100.0));
+    const decision d = analyzer.analyze(stock::AAPL, state);
+    EXPECT_EQ(d.act, action::NO_ACTION);
+  }
+
+  // At 3:29 PM ET, still no forced sell.
+  state.time_now.store(make_et_time(15, 29));
+  add_next_minute(state.market[stock::AAPL], make_candle(100.0));
+  EXPECT_EQ(analyzer.analyze(stock::AAPL, state).act, action::NO_ACTION);
+
+  // At 3:30 PM ET, market_hours triggers forced liquidation.
+  state.time_now.store(make_et_time(15, 30));
+  add_next_minute(state.market[stock::AAPL], make_candle(100.0));
+  const decision force_sell = analyzer.analyze(stock::AAPL, state);
+  EXPECT_EQ(force_sell.act, action::SELL);
+  EXPECT_DOUBLE_EQ(force_sell.confidence, 1.0);
+}
+
+TEST(
+    HowlingAnalyzerTest,
+    AllowsNaturalProfitSellDuringThreeToThreeThirtyWindDown) {
+  howling_analyzer analyzer;
+  trading_state state{};
+  state.available_funds = 10000.0;
+  // Position bought at 90.0 while price is 100.0 -> strong profit-take sell.
+  state.positions[stock::AAPL].push_back(
+      {.symbol = stock::AAPL, .price = 90.0, .quantity = 5});
+
+  const system_clock::time_point wind_down_time = make_et_time(15, 15);
+  decision last_decision = NO_ACTION;
+  for (int i = 0; i < 6; ++i) {
+    state.time_now.store(wind_down_time - minutes{5 - i});
+    add_next_minute(state.market[stock::AAPL], make_candle(100.0));
+    last_decision = analyzer.analyze(stock::AAPL, state);
+  }
+
+  EXPECT_EQ(last_decision.act, action::SELL);
+  EXPECT_GT(last_decision.confidence, 0.8);
+}
+
 } // namespace
 } // namespace howling
