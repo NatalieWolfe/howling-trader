@@ -181,6 +181,7 @@ cc_test(
     size = "small",
     srcs = ["howling_test.cc"],
     deps = [
+        ":bollinger",
         ":howling",
         ":macd",
         "//data:aggregate",
