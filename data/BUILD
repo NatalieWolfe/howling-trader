@@ -2,6 +2,8 @@ load("@protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
+exports_files(["stock.proto"])
+
 filegroup(
     name = "history",
     data = glob(["history/**/*.textproto"]),
@@ -204,6 +206,17 @@ cc_library(
         "//strings:format",
         "@abseil-cpp//absl/strings",
         "@protobuf",
+    ],
+)
+
+cc_test(
+    name = "utilities_test",
+    size = "small",
+    srcs = ["utilities_test.cc"],
+    deps = [
+        ":stock_cc_proto",
+        ":utilities",
+        "@googletest//:gtest_main",
     ],
 )
 

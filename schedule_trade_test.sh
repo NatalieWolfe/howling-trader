@@ -130,6 +130,41 @@ check_case \
   "America/Los_Angeles" "2026-12-31 22:00" \
   "2027-01-01 09:00" "2026-12-31 20:00" "yes"
 
+assert_contains_token() {
+  local label="$1"
+  local haystack="$2"
+  local token="$3"
+  if [[ ",$haystack," == *",$token,"* ]]; then
+    echo "PASS [$label]"
+  else
+    echo "FAIL [$label]: expected '$token' in '$haystack'" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+assert_not_contains_token() {
+  local label="$1"
+  local haystack="$2"
+  local token="$3"
+  if [[ ",$haystack," == *",$token,"* ]]; then
+    echo "FAIL [$label]: unexpected '$token' in '$haystack'" >&2
+    failures=$((failures + 1))
+  else
+    echo "PASS [$label]"
+  fi
+}
+
+STOCK_PROTO_PATH="${SCRIPT_DIR}/data/stock.proto"
+default_stocks=$(get_default_stocks "$STOCK_PROTO_PATH")
+assert_contains_token "get_default_stocks contains MSFT" "$default_stocks" "MSFT"
+assert_contains_token "get_default_stocks contains NVDA" "$default_stocks" "NVDA"
+assert_contains_token "get_default_stocks contains ANT" "$default_stocks" "ANT"
+assert_not_contains_token "get_default_stocks excludes MSTF" "$default_stocks" "MSTF"
+assert_not_contains_token \
+  "get_default_stocks excludes SYMBOL_UNSPECIFIED" \
+  "$default_stocks" \
+  "SYMBOL_UNSPECIFIED"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures test(s) failed." >&2
   exit 1
