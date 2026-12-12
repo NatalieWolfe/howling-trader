@@ -1,38 +1,276 @@
 #include "signaling/signal_handler.h"
 
+#include <array>
 #include <atomic>
 #include <cerrno>
+#include <condition_variable>
 #include <csignal>
+#include <cstdint>
+#include <exception>
+#include <fcntl.h>
+#include <functional>
+#include <memory>
 #include <mutex>
+#include <poll.h>
 #include <signal.h>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+#include "absl/log/log.h"
 
 namespace howling {
+
+struct signal_handler::callback_entry {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::function<void(int)> callback;
+  bool active = true;
+  bool executing = false;
+  std::thread::id executing_thread{};
+  uint32_t last_notified_generation = 0;
+};
+
 namespace {
 
+static_assert(
+    std::atomic<uint64_t>::is_always_lock_free,
+    "std::atomic<uint64_t> must be lock-free for async-signal-safe handling.");
 static_assert(
     std::atomic<int>::is_always_lock_free,
     "std::atomic<int> must be lock-free for async-signal-safe handling.");
 
-std::atomic<int> received_shutdown_signal{0};
+constexpr unsigned char STOP_WAKE_BYTE = 0;
+constexpr unsigned char SIGNAL_WAKE_BYTE = 1;
+
+// Upper 32 bits: monotonic signal generation counter.
+// Lower 32 bits: active signal number (0 when no signal is pending).
+std::atomic<uint64_t> signal_state{0};
+std::atomic<int> signal_pipe_write_fd{-1};
 std::mutex initialization_mutex;
 std::atomic<signal_handler*> active_instance{nullptr};
+
+std::mutex callbacks_mutex;
+std::vector<std::weak_ptr<signal_handler::callback_entry>> signal_callbacks;
+
+constexpr int unpack_signal(uint64_t state) noexcept {
+  return static_cast<int>(state & 0xFFFFFFFFULL);
+}
+
+constexpr uint32_t unpack_generation(uint64_t state) noexcept {
+  return static_cast<uint32_t>(state >> 32);
+}
+
+constexpr uint64_t pack_state(uint32_t generation, int signal_number) noexcept {
+  return (static_cast<uint64_t>(generation) << 32) |
+      static_cast<uint32_t>(signal_number);
+}
+
+void invoke_callback_entry(
+    const std::shared_ptr<signal_handler::callback_entry>& entry,
+    int signal_number,
+    uint32_t generation) noexcept {
+  if (!entry) return;
+  std::function<void(int)> callback;
+  {
+    std::unique_lock lock(entry->mutex);
+    entry->cv.wait(lock, [&]() {
+      return !entry->executing ||
+          entry->executing_thread == std::this_thread::get_id();
+    });
+    if (!entry->active || !entry->callback ||
+        entry->last_notified_generation >= generation) {
+      return;
+    }
+    entry->last_notified_generation = generation;
+    entry->executing = true;
+    entry->executing_thread = std::this_thread::get_id();
+    callback = entry->callback;
+  }
+  try {
+    callback(signal_number);
+  } catch (const std::exception& err) {
+    LOG(ERROR) << "Signal callback threw exception: " << err.what();
+  } catch (...) { LOG(ERROR) << "Signal callback threw an unknown exception."; }
+  callback = nullptr;
+  {
+    std::lock_guard lock(entry->mutex);
+    entry->executing = false;
+  }
+  entry->cv.notify_all();
+}
+
+void notify_signal_callbacks() noexcept {
+  std::vector<std::weak_ptr<signal_handler::callback_entry>> snapshot;
+  int signal_number = 0;
+  uint32_t generation = 0;
+  {
+    std::lock_guard lock(callbacks_mutex);
+    const uint64_t state = signal_state.load(std::memory_order_acquire);
+    signal_number = unpack_signal(state);
+    generation = unpack_generation(state);
+    if (signal_number == 0) return;
+
+    std::erase_if(
+        signal_callbacks,
+        [](const std::weak_ptr<signal_handler::callback_entry>& weak_entry) {
+          return weak_entry.expired();
+        });
+    snapshot = signal_callbacks;
+  }
+
+  for (const std::weak_ptr<signal_handler::callback_entry>& weak_entry :
+       snapshot) {
+    invoke_callback_entry(weak_entry.lock(), signal_number, generation);
+  }
+}
+
+class signal_dispatcher {
+public:
+  signal_dispatcher(int read_fd, int write_fd)
+      : _read_fd(read_fd), _write_fd(write_fd),
+        _thread(&signal_dispatcher::_dispatch_loop, this) {}
+
+  signal_dispatcher(const signal_dispatcher&) = delete;
+  signal_dispatcher& operator=(const signal_dispatcher&) = delete;
+
+  ~signal_dispatcher() {
+    signal_pipe_write_fd.store(-1, std::memory_order_release);
+    struct sigaction default_action{};
+    default_action.sa_handler = SIG_DFL;
+    sigemptyset(&default_action.sa_mask);
+    default_action.sa_flags = 0;
+    sigaction(SIGINT, &default_action, nullptr);
+    sigaction(SIGTERM, &default_action, nullptr);
+
+    _stopping.store(true, std::memory_order_release);
+    if (_write_fd >= 0) {
+      const ssize_t written =
+          ::write(_write_fd, &STOP_WAKE_BYTE, sizeof(STOP_WAKE_BYTE));
+      (void)written;
+    }
+    if (_thread.joinable()) _thread.join();
+
+    if (_read_fd >= 0) ::close(_read_fd);
+    if (_write_fd >= 0) ::close(_write_fd);
+  }
+
+private:
+  void _dispatch_loop() {
+    struct pollfd pfd{};
+    pfd.fd = _read_fd;
+    pfd.events = POLLIN;
+
+    while (!_stopping.load(std::memory_order_acquire)) {
+      const int ready = ::poll(&pfd, 1, /*timeout=*/-1);
+      if (ready < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      if ((pfd.revents & (POLLERR | POLLNVAL | POLLHUP)) != 0) break;
+      if ((pfd.revents & POLLIN) == 0) continue;
+
+      bool saw_signal = false;
+      bool saw_stop = false;
+      std::array<unsigned char, 64> buffer{};
+      while (true) {
+        const ssize_t count = ::read(_read_fd, buffer.data(), buffer.size());
+        if (count > 0) {
+          for (ssize_t i = 0; i < count; ++i) {
+            if (buffer[i] == STOP_WAKE_BYTE) {
+              saw_stop = true;
+            } else {
+              saw_signal = true;
+            }
+          }
+          continue;
+        }
+        if (count == 0) {
+          saw_stop = true;
+          break;
+        }
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+        saw_stop = true;
+        break;
+      }
+
+      if (saw_stop || _stopping.load(std::memory_order_acquire)) break;
+      if (saw_signal) notify_signal_callbacks();
+    }
+  }
+
+  int _read_fd = -1;
+  int _write_fd = -1;
+  std::atomic<bool> _stopping{false};
+  std::jthread _thread;
+};
 
 } // namespace
 
 extern "C" {
 
 static void store_shutdown_signal(int signal_number) noexcept {
-  int expected = 0;
-  received_shutdown_signal.compare_exchange_strong(
-      expected,
-      signal_number,
-      std::memory_order_release,
-      std::memory_order_relaxed);
+  uint64_t current = signal_state.load(std::memory_order_acquire);
+  while (unpack_signal(current) == 0) {
+    const uint64_t next =
+        pack_state(unpack_generation(current) + 1, signal_number);
+    if (signal_state.compare_exchange_weak(
+            current,
+            next,
+            std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+      const int fd = signal_pipe_write_fd.load(std::memory_order_acquire);
+      if (fd >= 0) {
+        const int saved_errno = errno;
+        const ssize_t written =
+            ::write(fd, &SIGNAL_WAKE_BYTE, sizeof(SIGNAL_WAKE_BYTE));
+        (void)written;
+        errno = saved_errno;
+      }
+      break;
+    }
+  }
 }
 
 } // extern "C"
+
+signal_handler::callback_registration::callback_registration(
+    std::shared_ptr<callback_entry> entry) noexcept
+    : _entry(std::move(entry)) {}
+
+signal_handler::callback_registration::callback_registration(
+    callback_registration&& other) noexcept
+    : _entry(std::exchange(other._entry, nullptr)) {}
+
+signal_handler::callback_registration&
+signal_handler::callback_registration::operator=(
+    callback_registration&& other) noexcept {
+  if (this != &other) {
+    unregister();
+    _entry = std::exchange(other._entry, nullptr);
+  }
+  return *this;
+}
+
+signal_handler::callback_registration::~callback_registration() {
+  unregister();
+}
+
+void signal_handler::callback_registration::unregister() noexcept {
+  std::shared_ptr<callback_entry> entry = std::exchange(_entry, nullptr);
+  if (!entry) return;
+  std::unique_lock lock(entry->mutex);
+  entry->active = false;
+  entry->callback = nullptr;
+  if (entry->executing &&
+      entry->executing_thread != std::this_thread::get_id()) {
+    entry->cv.wait(lock, [&]() { return !entry->executing; });
+  }
+}
 
 void signal_handler::initialize() {
   std::lock_guard<std::mutex> lock(initialization_mutex);
@@ -41,28 +279,62 @@ void signal_handler::initialize() {
         "signal_handler::initialize() may only be called once per process.");
   }
 
-  received_shutdown_signal.store(0, std::memory_order_release);
+  signal_state.store(0, std::memory_order_release);
+
+  int pipe_fds[2] = {-1, -1};
+  if (::pipe2(pipe_fds, O_NONBLOCK | O_CLOEXEC) != 0) {
+    throw std::system_error(
+        errno, std::generic_category(), "Failed to create signal pipe");
+  }
+  const auto close_pipe = [&]() noexcept {
+    signal_pipe_write_fd.store(-1, std::memory_order_release);
+    if (pipe_fds[0] >= 0) ::close(pipe_fds[0]);
+    if (pipe_fds[1] >= 0) ::close(pipe_fds[1]);
+  };
+
+  signal_pipe_write_fd.store(pipe_fds[1], std::memory_order_release);
 
   struct sigaction action{};
   action.sa_handler = &store_shutdown_signal;
   if (sigemptyset(&action.sa_mask) != 0) {
+    const int saved_errno = errno;
+    close_pipe();
     throw std::system_error(
-        errno, std::generic_category(), "Failed to initialize signal mask");
+        saved_errno,
+        std::generic_category(),
+        "Failed to initialize signal mask");
   }
   action.sa_flags = 0;
 
   struct sigaction previous_sigint{};
   if (sigaction(SIGINT, &action, &previous_sigint) != 0) {
+    const int saved_errno = errno;
+    close_pipe();
     throw std::system_error(
-        errno, std::generic_category(), "Failed to install SIGINT handler");
+        saved_errno,
+        std::generic_category(),
+        "Failed to install SIGINT handler");
   }
-  if (sigaction(SIGTERM, &action, nullptr) != 0) {
-    int saved_errno = errno;
+
+  struct sigaction previous_sigterm{};
+  if (sigaction(SIGTERM, &action, &previous_sigterm) != 0) {
+    const int saved_errno = errno;
     sigaction(SIGINT, &previous_sigint, nullptr);
+    close_pipe();
     throw std::system_error(
         saved_errno,
         std::generic_category(),
         "Failed to install SIGTERM handler");
+  }
+
+  try {
+    static signal_dispatcher dispatcher(pipe_fds[0], pipe_fds[1]);
+    (void)dispatcher;
+  } catch (...) {
+    sigaction(SIGINT, &previous_sigint, nullptr);
+    sigaction(SIGTERM, &previous_sigterm, nullptr);
+    close_pipe();
+    throw;
   }
 
   static signal_handler singleton;
@@ -87,11 +359,52 @@ bool signal_handler::has_received_signal() const noexcept {
 }
 
 int signal_handler::received_signal() const noexcept {
-  return received_shutdown_signal.load(std::memory_order_acquire);
+  return unpack_signal(signal_state.load(std::memory_order_acquire));
 }
 
 void signal_handler::reset_signal() noexcept {
-  received_shutdown_signal.store(0, std::memory_order_release);
+  std::lock_guard lock(callbacks_mutex);
+  uint64_t current = signal_state.load(std::memory_order_acquire);
+  while (unpack_signal(current) != 0) {
+    const uint64_t next = pack_state(unpack_generation(current), 0);
+    if (signal_state.compare_exchange_weak(
+            current,
+            next,
+            std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+      break;
+    }
+  }
+}
+
+signal_handler::callback_registration
+signal_handler::on_signal(std::function<void(int)> callback) const {
+  if (!callback) {
+    throw std::invalid_argument("Signal callback must not be empty.");
+  }
+
+  auto entry = std::make_shared<callback_entry>();
+  entry->callback = std::move(callback);
+
+  int immediate_signal = 0;
+  uint32_t immediate_generation = 0;
+  {
+    std::lock_guard lock(callbacks_mutex);
+    std::erase_if(
+        signal_callbacks, [](const std::weak_ptr<callback_entry>& weak_entry) {
+          return weak_entry.expired();
+        });
+    signal_callbacks.push_back(entry);
+
+    const uint64_t state = signal_state.load(std::memory_order_acquire);
+    immediate_signal = unpack_signal(state);
+    immediate_generation = unpack_generation(state);
+  }
+
+  if (immediate_signal != 0) {
+    invoke_callback_entry(entry, immediate_signal, immediate_generation);
+  }
+  return callback_registration(std::move(entry));
 }
 
 } // namespace howling
