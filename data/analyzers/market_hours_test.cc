@@ -39,20 +39,26 @@ TEST(MarketHoursAnalyzerTest, HoldsBeforeTenAmAndWhenClosed) {
   market_hours_analyzer analyzer;
 
   // Pre-market (9:00 AM ET).
-  decision pre_market =
-      analyzer.analyze(stock::AAPL, make_state(9, 0, /*holding_shares=*/true));
+  const trading_state pre_market_state =
+      make_state(9, 0, /*holding_shares=*/true);
+  EXPECT_FALSE(analyzer.is_trading_allowed(pre_market_state));
+  decision pre_market = analyzer.analyze(stock::AAPL, pre_market_state);
   EXPECT_EQ(pre_market.act, action::HOLD);
   EXPECT_DOUBLE_EQ(pre_market.confidence, 1.0);
 
   // Opening 30-minute buffer (9:45 AM ET).
-  decision open_buffer =
-      analyzer.analyze(stock::AAPL, make_state(9, 45, /*holding_shares=*/true));
+  const trading_state open_buffer_state =
+      make_state(9, 45, /*holding_shares=*/true);
+  EXPECT_FALSE(analyzer.is_trading_allowed(open_buffer_state));
+  decision open_buffer = analyzer.analyze(stock::AAPL, open_buffer_state);
   EXPECT_EQ(open_buffer.act, action::HOLD);
   EXPECT_DOUBLE_EQ(open_buffer.confidence, 1.0);
 
   // Market closed (4:00 PM ET).
-  decision after_close =
-      analyzer.analyze(stock::AAPL, make_state(16, 0, /*holding_shares=*/true));
+  const trading_state after_close_state =
+      make_state(16, 0, /*holding_shares=*/true);
+  EXPECT_FALSE(analyzer.is_trading_allowed(after_close_state));
+  decision after_close = analyzer.analyze(stock::AAPL, after_close_state);
   EXPECT_EQ(after_close.act, action::HOLD);
   EXPECT_DOUBLE_EQ(after_close.confidence, 1.0);
 }
@@ -62,13 +68,17 @@ TEST(MarketHoursAnalyzerTest, NoActionDuringRegularMidDayHours) {
 
   for (const auto& [hour, minute] : std::initializer_list<std::pair<int, int>>{
            {10, 0}, {12, 30}, {13, 59}}) {
-    decision flat = analyzer.analyze(
-        stock::AAPL, make_state(hour, minute, /*holding_shares=*/false));
+    const trading_state flat_state =
+        make_state(hour, minute, /*holding_shares=*/false);
+    EXPECT_TRUE(analyzer.is_trading_allowed(flat_state));
+    decision flat = analyzer.analyze(stock::AAPL, flat_state);
     EXPECT_EQ(flat.act, action::NO_ACTION);
     EXPECT_DOUBLE_EQ(flat.confidence, 0.0);
 
-    decision holding = analyzer.analyze(
-        stock::AAPL, make_state(hour, minute, /*holding_shares=*/true));
+    const trading_state holding_state =
+        make_state(hour, minute, /*holding_shares=*/true);
+    EXPECT_TRUE(analyzer.is_trading_allowed(holding_state));
+    decision holding = analyzer.analyze(stock::AAPL, holding_state);
     EXPECT_EQ(holding.act, action::NO_ACTION);
     EXPECT_DOUBLE_EQ(holding.confidence, 0.0);
   }

@@ -60,10 +60,9 @@ howling_analyzer::howling_analyzer()
 decision
 howling_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
   const decision market_hours = _market_hours(symbol, data);
-  // Hold off on all trading before 10:00 AM ET or outside regular market hours.
-  if (data.market_hour() < 10 || !data.market_is_open()) return market_hours;
-  // Force-liquidate remaining positions once market_hours signals SELL
-  // (3:30 PM ET onward).
+  // Hold off on all trading outside active market hours.
+  if (!_market_hours.is_trading_allowed(data)) return market_hours;
+  // Force-liquidate remaining positions once market_hours signals SELL.
   if (market_hours.act == action::SELL) return market_hours;
 
   decision macd1 = _macd1(symbol, data);

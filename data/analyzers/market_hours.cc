@@ -22,15 +22,20 @@ constexpr double FORCE_SELL_TIME = 15.5; // 3:30 PM ET.
 
 } // namespace
 
+bool market_hours_analyzer::is_trading_allowed(
+    const trading_state& data) const {
+  return data.market_is_open() && data.market_hour() >= OPEN_BUFFER_HOUR;
+}
+
 decision market_hours_analyzer::analyze(
     stock::Symbol symbol, const trading_state& data) {
-  const int hour = data.market_hour();
-  const int minute = data.market_minute();
-
   // Do not trade until the market has been open for 30 minutes.
-  if (hour < OPEN_BUFFER_HOUR || !data.market_is_open()) {
+  if (!is_trading_allowed(data)) {
     return {.act = action::HOLD, .confidence = 1.0};
   }
+
+  const int hour = data.market_hour();
+  const int minute = data.market_minute();
 
   const double current_time = static_cast<double>(hour) + (minute / 60.0);
   const double taper_start =

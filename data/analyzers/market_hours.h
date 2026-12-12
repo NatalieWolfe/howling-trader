@@ -19,6 +19,12 @@ namespace howling {
 class market_hours_analyzer : public analyzer {
 public:
   decision analyze(stock::Symbol symbol, const trading_state& data) override;
+
+  /**
+   * @brief Returns true when regular market trading is active and past the
+   * opening buffer (10:00 AM ET).
+   */
+  [[nodiscard]] bool is_trading_allowed(const trading_state& data) const;
 };
 
 } // namespace howling
