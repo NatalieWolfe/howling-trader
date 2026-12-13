@@ -48,7 +48,11 @@ cc_test(
     srcs = ["schema_builder_test.cc"],
     deps = [
         ":schema_builder",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest_main",
+        "@jsoncpp",
         "@protobuf",
+        "@protobuf//:timestamp_cc_proto",
+        "@protobuf//src/google/protobuf/compiler:importer",
     ],
 )
