@@ -7,13 +7,13 @@ namespace howling {
 
 /**
  * @brief Process-wide singleton that captures shutdown signals and dispatches
- * asynchronous signal callbacks.
+ * asynchronous notifications to cancellation handles.
  *
  * Installs async-signal-safe handlers for SIGINT and SIGTERM exactly once per
  * process via initialize(). The first received signal is preserved until
- * cleared with reset_signal(), and registered on_signal() callbacks are invoked
- * asynchronously on an internal dispatcher thread woken via a non-blocking
- * self-pipe.
+ * cleared with reset_signal(). Clients should register shutdown callbacks
+ * through `howling::cancellation` rather than attaching to `signal_handler`
+ * directly.
  *
  * Thread safety: All methods on this class are thread-safe. Signal delivery
  * writes through a lock-free atomic and non-blocking pipe write and is
@@ -21,38 +21,6 @@ namespace howling {
  */
 class signal_handler {
 public:
-  struct callback_entry;
-
-  /**
-   * @brief Scoped RAII handle for a registered signal callback.
-   *
-   * Automatically unregisters the callback on destruction. If the callback is
-   * currently executing on another thread, unregister() and destruction wait
-   * for execution to finish before returning.
-   */
-  class callback_registration {
-  public:
-    callback_registration() = default;
-    callback_registration(const callback_registration&) = delete;
-    callback_registration& operator=(const callback_registration&) = delete;
-    callback_registration(callback_registration&& other) noexcept;
-    callback_registration& operator=(callback_registration&& other) noexcept;
-    ~callback_registration();
-
-    /**
-     * @brief Unregisters the callback and waits for any in-flight invocation on
-     * another thread to finish.
-     */
-    void unregister() noexcept;
-
-  private:
-    friend class signal_handler;
-    explicit callback_registration(
-        std::shared_ptr<callback_entry> entry) noexcept;
-
-    std::shared_ptr<callback_entry> _entry;
-  };
-
   signal_handler(const signal_handler&) = delete;
   signal_handler& operator=(const signal_handler&) = delete;
   signal_handler(signal_handler&&) = delete;
@@ -100,21 +68,57 @@ public:
    */
   void reset_signal() noexcept;
 
+private:
+  friend class cancellation;
+  friend struct signal_handler_test_peer;
+
+  struct _callback_entry;
+  class _signal_dispatcher;
+
   /**
-   * @brief Registers a callback to be invoked when a shutdown signal arrives.
+   * @brief Scoped RAII handle for a registered internal signal callback.
    *
-   * The callback receives the captured signal number (e.g. SIGINT or SIGTERM).
-   * If a signal has already been received, the callback is invoked
-   * synchronously before returning. The registration remains active until
-   * unregistered or destroyed, so if reset_signal() is called in tests, future
-   * signals will also invoke the callback (at most once per signal capture).
+   * Automatically unregisters the callback on destruction. If the callback is
+   * currently executing on another thread, unregister() and destruction wait
+   * for execution to finish before returning.
+   */
+  class _callback_registration {
+  public:
+    _callback_registration() = default;
+    _callback_registration(const _callback_registration&) = delete;
+    _callback_registration& operator=(const _callback_registration&) = delete;
+    _callback_registration(_callback_registration&& other) noexcept;
+    _callback_registration& operator=(_callback_registration&& other) noexcept;
+    ~_callback_registration();
+
+    /**
+     * @brief Unregisters the callback and waits for any in-flight invocation on
+     * another thread to finish.
+     */
+    void unregister() noexcept;
+
+  private:
+    friend class signal_handler;
+    explicit _callback_registration(
+        std::shared_ptr<_callback_entry> entry) noexcept;
+
+    std::shared_ptr<_callback_entry> _entry;
+  };
+
+  /**
+   * @brief Registers an internal callback invoked when a shutdown signal
+   * arrives (used by `cancellation`).
+   *
+   * If a signal has already been received, invokes callback synchronously
+   * before returning. Remains active until unregistered or destroyed so future
+   * signals after reset_signal() also invoke the callback (at most once per
+   * signal capture).
    *
    * @throws std::invalid_argument If callback is empty.
    */
-  [[nodiscard]] callback_registration
-  on_signal(std::function<void(int)> callback) const;
+  [[nodiscard]] _callback_registration
+  _on_signal(std::function<void(int)> callback) const;
 
-private:
   signal_handler() = default;
   ~signal_handler() = default;
 };

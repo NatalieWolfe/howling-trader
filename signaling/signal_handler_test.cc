@@ -16,6 +16,16 @@
 #include "gtest/gtest.h"
 
 namespace howling {
+
+struct signal_handler_test_peer {
+  using registration = signal_handler::_callback_registration;
+
+  static registration
+  on_signal(const signal_handler& handler, std::function<void(int)> callback) {
+    return handler._on_signal(std::move(callback));
+  }
+};
+
 namespace {
 
 using ::testing::ElementsAre;
@@ -136,7 +146,8 @@ TEST(SignalHandlerTest, OnSignalRejectsEmptyCallback) {
   signal_handler& handler = signal_handler::instance();
 
   EXPECT_THROW(
-      (void)handler.on_signal(std::function<void(int)>{}),
+      (void)signal_handler_test_peer::on_signal(
+          handler, std::function<void(int)>{}),
       std::invalid_argument);
 }
 
@@ -151,8 +162,8 @@ TEST(SignalHandlerTest, OnSignalDispatchesAsynchronouslyAndTracksResets) {
   const std::thread::id main_thread_id = std::this_thread::get_id();
   std::thread::id callback_thread_id{};
 
-  signal_handler::callback_registration registration =
-      handler.on_signal([&](int sig) {
+  signal_handler_test_peer::registration registration =
+      signal_handler_test_peer::on_signal(handler, [&](int sig) {
         {
           std::lock_guard lock(mutex);
           observed.push_back(sig);
@@ -194,8 +205,8 @@ TEST(SignalHandlerTest, OnSignalInvokesSynchronouslyWhenAlreadySignalled) {
 
   std::atomic<int> call_count{0};
   int observed_signal = 0;
-  signal_handler::callback_registration registration =
-      handler.on_signal([&](int sig) {
+  signal_handler_test_peer::registration registration =
+      signal_handler_test_peer::on_signal(handler, [&](int sig) {
         observed_signal = sig;
         call_count.fetch_add(1, std::memory_order_relaxed);
       });
@@ -216,13 +227,17 @@ TEST(
   std::atomic<int> unregistered_count{0};
   std::atomic<int> scoped_count{0};
 
-  signal_handler::callback_registration reg1 = handler.on_signal(
-      [&](int) { unregistered_count.fetch_add(1, std::memory_order_relaxed); });
+  signal_handler_test_peer::registration reg1 =
+      signal_handler_test_peer::on_signal(handler, [&](int) {
+        unregistered_count.fetch_add(1, std::memory_order_relaxed);
+      });
   reg1.unregister();
 
   {
-    signal_handler::callback_registration reg2 = handler.on_signal(
-        [&](int) { scoped_count.fetch_add(1, std::memory_order_relaxed); });
+    signal_handler_test_peer::registration reg2 =
+        signal_handler_test_peer::on_signal(handler, [&](int) {
+          scoped_count.fetch_add(1, std::memory_order_relaxed);
+        });
   }
 
   // Register a callback that blocks until released, move its registration,
@@ -233,8 +248,8 @@ TEST(
   bool allow_exit = false;
   std::atomic<bool> callback_finished{false};
 
-  signal_handler::callback_registration blocking_reg =
-      handler.on_signal([&](int) {
+  signal_handler_test_peer::registration blocking_reg =
+      signal_handler_test_peer::on_signal(handler, [&](int) {
         {
           std::lock_guard lock(mutex);
           entered_callback = true;
@@ -244,7 +259,7 @@ TEST(
         cv.wait(lock, [&]() { return allow_exit; });
         callback_finished.store(true, std::memory_order_release);
       });
-  signal_handler::callback_registration moved_reg = std::move(blocking_reg);
+  signal_handler_test_peer::registration moved_reg = std::move(blocking_reg);
 
   ASSERT_EQ(std::raise(SIGTERM), 0);
   {
@@ -283,12 +298,14 @@ TEST(SignalHandlerTest, OnSignalLogsErrorsAndContinuesWhenCallbackThrows) {
   std::condition_variable cv;
   bool healthy_called = false;
 
-  signal_handler::callback_registration std_err_reg = handler.on_signal(
-      [](int) { throw std::runtime_error("signal callback failed"); });
-  signal_handler::callback_registration unknown_err_reg =
-      handler.on_signal([](int) { throw 42; });
-  signal_handler::callback_registration healthy_reg =
-      handler.on_signal([&](int) {
+  signal_handler_test_peer::registration std_err_reg =
+      signal_handler_test_peer::on_signal(handler, [](int) {
+        throw std::runtime_error("signal callback failed");
+      });
+  signal_handler_test_peer::registration unknown_err_reg =
+      signal_handler_test_peer::on_signal(handler, [](int) { throw 42; });
+  signal_handler_test_peer::registration healthy_reg =
+      signal_handler_test_peer::on_signal(handler, [&](int) {
         {
           std::lock_guard lock(mutex);
           healthy_called = true;
