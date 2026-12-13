@@ -6,6 +6,8 @@ cc_library(
     hdrs = ["code_generator.h"],
     deps = [
         ":schema_builder",
+        "//strings:json",
+        "@jsoncpp",
         "@protobuf",
         "@protobuf//src/google/protobuf/compiler:code_generator",
     ],
@@ -17,9 +19,11 @@ cc_test(
     srcs = ["code_generator_test.cc"],
     deps = [
         ":code_generator",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest_main",
         "@protobuf",
         "@protobuf//src/google/protobuf/compiler:code_generator",
+        "@protobuf//src/google/protobuf/compiler:importer",
     ],
 )
 

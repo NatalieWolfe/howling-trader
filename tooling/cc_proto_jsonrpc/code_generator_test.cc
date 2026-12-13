@@ -1,13 +1,16 @@
 #include "tooling/cc_proto_jsonrpc/code_generator.h"
 
 #include <map>
-#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "absl/strings/string_view.h"
 #include "google/protobuf/compiler/code_generator.h"
+#include "google/protobuf/compiler/parser.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
+#include "google/protobuf/io/tokenizer.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "gmock/gmock.h"
@@ -35,6 +38,14 @@ private:
   std::map<std::string, std::string> _files;
 };
 
+class noop_error_collector final : public google::protobuf::io::ErrorCollector {
+public:
+  void RecordError(
+      int /*line*/,
+      google::protobuf::io::ColumnNumber /*column*/,
+      absl::string_view /*message*/) override {}
+};
+
 class CodeGeneratorTest : public ::testing::Test {
 protected:
   const google::protobuf::FileDescriptor* build_file(
@@ -51,6 +62,21 @@ protected:
     const google::protobuf::FileDescriptor* file = _pool.BuildFile(file_proto);
     EXPECT_NE(file, nullptr);
     return file;
+  }
+
+  const google::protobuf::FileDescriptor*
+  parse_proto(std::string_view name, std::string_view proto_text) {
+    google::protobuf::io::ArrayInputStream input(
+        proto_text.data(), static_cast<int>(proto_text.size()));
+    noop_error_collector errors;
+    google::protobuf::io::Tokenizer tokenizer(&input, &errors);
+    google::protobuf::compiler::Parser parser;
+    parser.RecordErrorsTo(&errors);
+
+    google::protobuf::FileDescriptorProto file_proto;
+    file_proto.set_name(std::string(name));
+    EXPECT_TRUE(parser.Parse(&tokenizer, &file_proto));
+    return _pool.BuildFile(file_proto);
   }
 
   google::protobuf::DescriptorPool _pool;
@@ -120,13 +146,72 @@ TEST_F(
   EXPECT_THAT(source, Not(HasSubstr("make_parse_options")));
 }
 
-TEST_F(CodeGeneratorTest, SchemaModeThrowsLogicErrorWhenUnimplemented) {
+TEST_F(CodeGeneratorTest, GeneratesSchemaHeaderAndSourceWithComments) {
   const google::protobuf::FileDescriptor* file =
-      build_file("sample.proto", "sample", {"Ping"});
+      parse_proto("services/proto/demo.proto", R"proto(
+        syntax = "proto3";
+        package howling.demo;
+
+        message PingRequest {
+          // Required. Target host name.
+          string host_name = 1;
+        }
+      )proto");
+  ASSERT_NE(file, nullptr);
+
   std::string error;
-  EXPECT_THROW(
-      (void)_generator.Generate(file, "schema", &_context, &error),
-      std::logic_error);
+  ASSERT_TRUE(_generator.Generate(file, "schema", &_context, &error)) << error;
+  ASSERT_TRUE(_context.files().contains("services/proto/demo.schema.pb.h"));
+  ASSERT_TRUE(_context.files().contains("services/proto/demo.schema.pb.cc"));
+
+  const std::string& header =
+      _context.files().at("services/proto/demo.schema.pb.h");
+  EXPECT_THAT(header, HasSubstr("#include \"services/proto/demo.pb.h\""));
+  EXPECT_THAT(header, HasSubstr("namespace howling::demo {"));
+  EXPECT_THAT(header, HasSubstr("json_schema<PingRequest>()"));
+  EXPECT_THAT(header, HasSubstr("} // namespace howling::demo"));
+
+  const std::string& source =
+      _context.files().at("services/proto/demo.schema.pb.cc");
+  EXPECT_THAT(
+      source, HasSubstr("#include \"services/proto/demo.schema.pb.h\""));
+  EXPECT_THAT(source, HasSubstr("R\"jsonrpc("));
+  EXPECT_THAT(source, HasSubstr("\"hostName\""));
+  EXPECT_THAT(source, HasSubstr("\"required\":[\"hostName\"]"));
+  EXPECT_THAT(source, HasSubstr("Required. Target host name."));
+}
+
+TEST_F(CodeGeneratorTest, AvoidsDelimiterCollisionInSchemaRawString) {
+  const google::protobuf::FileDescriptor* file =
+      parse_proto("collision.proto", R"proto(
+        syntax = "proto3";
+        package demo;
+
+        message Tricky {
+          // Ends with )jsonrpc
+          string note = 1;
+        }
+      )proto");
+  ASSERT_NE(file, nullptr);
+
+  std::string error;
+  ASSERT_TRUE(_generator.Generate(file, "schema", &_context, &error)) << error;
+  const std::string& source = _context.files().at("collision.schema.pb.cc");
+  EXPECT_THAT(source, HasSubstr("R\"jsonrpc_0("));
+}
+
+TEST_F(CodeGeneratorTest, GeneratesMinimalSchemaFilesWhenProtoHasNoMessages) {
+  const google::protobuf::FileDescriptor* file =
+      build_file("enums_only.proto", "", {});
+
+  std::string error;
+  ASSERT_TRUE(_generator.Generate(file, "schema", &_context, &error)) << error;
+
+  const std::string& header = _context.files().at("enums_only.schema.pb.h");
+  EXPECT_THAT(header, Not(HasSubstr("json_schema")));
+
+  const std::string& source = _context.files().at("enums_only.schema.pb.cc");
+  EXPECT_THAT(source, Not(HasSubstr("howling::to_json")));
 }
 
 } // namespace
