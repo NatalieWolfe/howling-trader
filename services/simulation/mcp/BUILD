@@ -13,6 +13,37 @@ cc_library(
 )
 
 cc_library(
+    name = "service",
+    srcs = ["service.cc"],
+    hdrs = ["service.h"],
+    deps = [
+        ":simulate_handler",
+        "//services/mcp:dispatcher",
+        "//services/proto:simulation_service_cc_grpc",
+    ],
+)
+
+cc_test(
+    name = "service_test",
+    size = "small",
+    srcs = ["service_test.cc"],
+    deps = [
+        ":mock_simulation_service_stub",
+        ":service",
+        "//data:analyzer_cc_proto",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//services/mcp:dispatcher",
+        "//services/proto:simulation_service_cc_proto",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@grpc//:grpc++",
+        "@jsoncpp",
+        "@protobuf//:timestamp_cc_proto",
+    ],
+)
+
+cc_library(
     name = "simulate_handler",
     srcs = ["simulate_handler.cc"],
     hdrs = ["simulate_handler.h"],

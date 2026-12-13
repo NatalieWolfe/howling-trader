@@ -4,7 +4,10 @@ cc_library(
     name = "dispatcher",
     srcs = ["dispatcher.cc"],
     hdrs = ["dispatcher.h"],
-    visibility = ["//services/reader_mcp:__subpackages__"],
+    visibility = [
+        "//services/reader_mcp:__subpackages__",
+        "//services/simulation:__subpackages__",
+    ],
     deps = [
         ":resource_handler",
         ":tool_handler",
