@@ -94,7 +94,10 @@ cc_library(
     name = "tool_handler",
     srcs = ["tool_handler.cc"],
     hdrs = ["tool_handler.h"],
-    visibility = ["//services/reader_mcp:__subpackages__"],
+    visibility = [
+        "//services/reader_mcp:__subpackages__",
+        "//services/simulation:__subpackages__",
+    ],
     deps = ["@jsoncpp"],
 )
 
