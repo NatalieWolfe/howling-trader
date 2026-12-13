@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <poll.h>
 #include <signal.h>
 #include <stdexcept>
@@ -29,8 +30,7 @@ struct signal_handler::_callback_entry {
   std::condition_variable cv;
   std::function<void(int)> callback;
   bool active = true;
-  bool executing = false;
-  std::thread::id executing_thread{};
+  std::optional<std::thread::id> executing_thread_id;
   uint32_t last_notified_generation = 0;
 };
 
@@ -43,8 +43,15 @@ static_assert(
     std::atomic<int>::is_always_lock_free,
     "std::atomic<int> must be lock-free for async-signal-safe handling.");
 
-constexpr unsigned char STOP_WAKE_BYTE = 0;
-constexpr unsigned char SIGNAL_WAKE_BYTE = 1;
+constexpr unsigned char STOP_DISPATCH_LOOP = 0;
+constexpr unsigned char NOTIFY_CALLBACKS = 1;
+constexpr int INFINITE_POLL_TIMEOUT = -1;
+
+// Outcome of draining all currently queued command bytes from the self-pipe.
+struct pipe_events {
+  bool stop = false;
+  bool signal = false;
+};
 
 // Upper 32 bits: monotonic signal generation counter.
 // Lower 32 bits: active signal number (0 when no signal is pending).
@@ -88,13 +95,13 @@ public:
     default_action.sa_handler = SIG_DFL;
     sigemptyset(&default_action.sa_mask);
     default_action.sa_flags = 0;
-    sigaction(SIGINT, &default_action, nullptr);
-    sigaction(SIGTERM, &default_action, nullptr);
+    sigaction(SIGINT, &default_action, /*oldact=*/nullptr);
+    sigaction(SIGTERM, &default_action, /*oldact=*/nullptr);
 
     _stopping.store(true, std::memory_order_release);
     if (_write_fd >= 0) {
       const ssize_t written =
-          ::write(_write_fd, &STOP_WAKE_BYTE, sizeof(STOP_WAKE_BYTE));
+          ::write(_write_fd, &STOP_DISPATCH_LOOP, sizeof(STOP_DISPATCH_LOOP));
       (void)written;
     }
     if (_thread.joinable()) _thread.join();
@@ -116,19 +123,20 @@ public:
       uint32_t generation) noexcept {
     if (!entry) return;
     std::function<void(int)> callback;
+    std::optional<std::thread::id> previous_thread_id;
     {
       std::unique_lock lock(entry->mutex);
       entry->cv.wait(lock, [&]() {
-        return !entry->executing ||
-            entry->executing_thread == std::this_thread::get_id();
+        return !entry->executing_thread_id.has_value() ||
+            *entry->executing_thread_id == std::this_thread::get_id();
       });
       if (!entry->active || !entry->callback ||
           entry->last_notified_generation >= generation) {
         return;
       }
       entry->last_notified_generation = generation;
-      entry->executing = true;
-      entry->executing_thread = std::this_thread::get_id();
+      previous_thread_id = entry->executing_thread_id;
+      entry->executing_thread_id = std::this_thread::get_id();
       callback = entry->callback;
     }
     try {
@@ -141,7 +149,7 @@ public:
     callback = nullptr;
     {
       std::lock_guard lock(entry->mutex);
-      entry->executing = false;
+      entry->executing_thread_id = previous_thread_id;
     }
     entry->cv.notify_all();
   }
@@ -172,6 +180,41 @@ public:
   }
 
 private:
+  // Drains all queued command bytes from the non-blocking self-pipe.
+  pipe_events _drain_pipe() const {
+    pipe_events events;
+    std::array<unsigned char, 64> buffer{};
+    while (true) {
+      const ssize_t count = ::read(_read_fd, buffer.data(), buffer.size());
+      if (count > 0) {
+        for (ssize_t i = 0; i < count; ++i) {
+          switch (buffer[i]) {
+            case STOP_DISPATCH_LOOP:
+              events.stop = true;
+              break;
+            case NOTIFY_CALLBACKS:
+              events.signal = true;
+              break;
+            default:
+              LOG(ERROR) << "Ignoring unrecognized byte in signal pipe: "
+                         << static_cast<int>(buffer[i]);
+              break;
+          }
+        }
+        continue;
+      }
+      if (count == 0) {
+        events.stop = true;
+        break;
+      }
+      if (errno == EINTR) continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+      events.stop = true;
+      break;
+    }
+    return events;
+  }
+
   // Blocks on the self-pipe until woken by a signal or destructor stop byte.
   void _dispatch_loop() {
     struct pollfd pfd{};
@@ -179,41 +222,20 @@ private:
     pfd.events = POLLIN;
 
     while (!_stopping.load(std::memory_order_acquire)) {
-      const int ready = ::poll(&pfd, 1, /*timeout=*/-1);
+      const int ready = ::poll(&pfd, /*nfds=*/1, INFINITE_POLL_TIMEOUT);
       if (ready < 0) {
         if (errno == EINTR) continue;
         break;
       }
+      // Exit if the pipe errored (POLLERR), is invalid/closed (POLLNVAL), or
+      // had its write end hung up (POLLHUP).
       if ((pfd.revents & (POLLERR | POLLNVAL | POLLHUP)) != 0) break;
+      // Only read when POLLIN indicates bytes are ready in the pipe.
       if ((pfd.revents & POLLIN) == 0) continue;
 
-      bool saw_signal = false;
-      bool saw_stop = false;
-      std::array<unsigned char, 64> buffer{};
-      while (true) {
-        const ssize_t count = ::read(_read_fd, buffer.data(), buffer.size());
-        if (count > 0) {
-          for (ssize_t i = 0; i < count; ++i) {
-            if (buffer[i] == STOP_WAKE_BYTE) {
-              saw_stop = true;
-            } else {
-              saw_signal = true;
-            }
-          }
-          continue;
-        }
-        if (count == 0) {
-          saw_stop = true;
-          break;
-        }
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-        saw_stop = true;
-        break;
-      }
-
-      if (saw_stop || _stopping.load(std::memory_order_acquire)) break;
-      if (saw_signal) notify_signal_callbacks();
+      const pipe_events events = _drain_pipe();
+      if (events.stop || _stopping.load(std::memory_order_acquire)) break;
+      if (events.signal) notify_signal_callbacks();
     }
   }
 
@@ -240,7 +262,7 @@ static void store_shutdown_signal(int signal_number) noexcept {
       if (fd >= 0) {
         const int saved_errno = errno;
         const ssize_t written =
-            ::write(fd, &SIGNAL_WAKE_BYTE, sizeof(SIGNAL_WAKE_BYTE));
+            ::write(fd, &NOTIFY_CALLBACKS, sizeof(NOTIFY_CALLBACKS));
         (void)written;
         errno = saved_errno;
       }
@@ -279,9 +301,10 @@ void signal_handler::_callback_registration::unregister() noexcept {
   std::unique_lock lock(entry->mutex);
   entry->active = false;
   entry->callback = nullptr;
-  if (entry->executing &&
-      entry->executing_thread != std::this_thread::get_id()) {
-    entry->cv.wait(lock, [&]() { return !entry->executing; });
+  if (entry->executing_thread_id.has_value() &&
+      *entry->executing_thread_id != std::this_thread::get_id()) {
+    entry->cv.wait(
+        lock, [&]() { return !entry->executing_thread_id.has_value(); });
   }
 }
 
@@ -332,7 +355,7 @@ void signal_handler::initialize() {
   struct sigaction previous_sigterm{};
   if (sigaction(SIGTERM, &action, &previous_sigterm) != 0) {
     const int saved_errno = errno;
-    sigaction(SIGINT, &previous_sigint, nullptr);
+    sigaction(SIGINT, &previous_sigint, /*oldact=*/nullptr);
     close_pipe();
     throw std::system_error(
         saved_errno,
@@ -344,8 +367,8 @@ void signal_handler::initialize() {
     static _signal_dispatcher dispatcher(pipe_fds[0], pipe_fds[1]);
     (void)dispatcher;
   } catch (...) {
-    sigaction(SIGINT, &previous_sigint, nullptr);
-    sigaction(SIGTERM, &previous_sigterm, nullptr);
+    sigaction(SIGINT, &previous_sigint, /*oldact=*/nullptr);
+    sigaction(SIGTERM, &previous_sigterm, /*oldact=*/nullptr);
     close_pipe();
     throw;
   }
@@ -379,7 +402,8 @@ void signal_handler::reset_signal() noexcept {
   std::lock_guard lock(callbacks_mutex);
   uint64_t current = signal_state.load(std::memory_order_acquire);
   while (unpack_signal(current) != 0) {
-    const uint64_t next = pack_state(unpack_generation(current), 0);
+    const uint64_t next =
+        pack_state(unpack_generation(current), /*signal_number=*/0);
     if (signal_state.compare_exchange_weak(
             current,
             next,
