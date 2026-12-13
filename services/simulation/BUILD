@@ -48,6 +48,22 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "service_test",
+    size = "small",
+    srcs = ["service_test.cc"],
+    deps = [
+        ":service",
+        "//data:analyzer_cc_proto",
+        "//data:stock_cc_proto",
+        "//services:database",
+        "//services:mock_database",
+        "//services/proto:simulation_service_cc_proto",
+        "@googletest//:gtest_main",
+        "@grpc//:grpc++",
+    ],
+)
+
 cc_library(
     name = "simulation_server",
     srcs = ["simulation_server.cc"],
