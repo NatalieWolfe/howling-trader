@@ -130,7 +130,7 @@ private:
   mutable std::mutex _mutex;
   mutable std::vector<std::weak_ptr<callback_entry>> _callbacks;
   callback_registration _parent_registration;
-  signal_handler::callback_registration _signal_registration;
+  signal_handler::_callback_registration _signal_registration;
 };
 
 } // namespace howling

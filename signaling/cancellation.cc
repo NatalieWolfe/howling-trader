@@ -27,6 +27,7 @@ struct cancellation::callback_entry {
 
 namespace {
 
+// Resolves the signal_handler singleton, warning once if not yet initialized.
 const signal_handler* resolve_signal_handler(const signal_handler* inherited) {
   if (inherited != nullptr) return inherited;
   if (signal_handler::is_initialized()) return &signal_handler::instance();
@@ -36,6 +37,7 @@ const signal_handler* resolve_signal_handler(const signal_handler* inherited) {
   return nullptr;
 }
 
+// Invokes a single cancellation callback entry at most once, logging errors.
 void invoke_callback_entry(
     const std::shared_ptr<cancellation::callback_entry>& entry) noexcept {
   if (!entry) return;
@@ -120,7 +122,7 @@ cancellation::cancellation(const cancellation* parent) : _parent(parent) {
   if (_signal_handler != nullptr &&
       (_parent == nullptr || _parent->_signal_handler == nullptr)) {
     _signal_registration =
-        _signal_handler->on_signal([this](int) { _notify_cancelled(); });
+        _signal_handler->_on_signal([this](int) { _notify_cancelled(); });
   }
 }
 
