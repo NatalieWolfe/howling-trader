@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package howling.jsonrpc_test;
+
+import "google/protobuf/timestamp.proto";
+import "tooling/cc_proto_jsonrpc/tests/common.proto";
+
+// Request to evaluate a filter expression on a ticker.
+message EvaluateRequest {
+  // Required. Target ticker symbol.
+  Ticker ticker = 1;
+  // Required. Filter expression to evaluate.
+  FilterExpr filter = 2;
+  // Required. Start timestamp in UTC.
+  google.protobuf.Timestamp start_at = 3;
+  // Optional. Presence-tracked sample cap.
+  optional int32 sample_limit = 4;
+}
+
+// Result of evaluating a filter expression.
+message EvaluateResponse {
+  // Total matched rows.
+  int64 matched_count = 1;
+  // Final computed score.
+  double score = 2;
+}

@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package howling.jsonrpc_test;
+
+enum Ticker {
+  TICKER_UNSPECIFIED = 0;
+  AAPL = 1;
+  NVDA = 2;
+}
+
+// Recursive expression tree used to verify `$defs`/`$ref` schema generation.
+message FilterExpr {
+  message AllOf {
+    // Required. Child expressions that must all match.
+    repeated FilterExpr children = 1;
+  }
+  message Threshold {
+    // Required. Minimum numeric threshold.
+    double min_value = 1;
+  }
+  oneof kind {
+    // Logical conjunction of child expressions.
+    AllOf all_of = 1;
+    // Leaf threshold check.
+    Threshold threshold = 2;
+  }
+}
