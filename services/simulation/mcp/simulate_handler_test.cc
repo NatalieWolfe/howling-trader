@@ -21,7 +21,7 @@ using ::testing::StrictMock;
 
 std::set<std::string> json_array_to_string_set(const Json::Value& array) {
   std::set<std::string> values;
-  for (const Json::Value& item : array) { values.insert(item.asString()); }
+  for (const Json::Value& item : array) values.insert(item.asString());
   return values;
 }
 
