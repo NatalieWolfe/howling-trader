@@ -37,6 +37,7 @@ cc_library(
     srcs = ["schema_builder.cc"],
     hdrs = ["schema_builder.h"],
     deps = [
+        "//strings:trim",
         "@jsoncpp",
         "@protobuf",
     ],
@@ -48,7 +49,12 @@ cc_test(
     srcs = ["schema_builder_test.cc"],
     deps = [
         ":schema_builder",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest_main",
+        "@jsoncpp",
         "@protobuf",
+        "@protobuf//:duration_cc_proto",
+        "@protobuf//:timestamp_cc_proto",
+        "@protobuf//src/google/protobuf/compiler:importer",
     ],
 )
