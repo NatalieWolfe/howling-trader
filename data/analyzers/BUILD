@@ -212,8 +212,12 @@ cc_test(
     deps = [
         ":market_hours",
         "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:reflection",
         "@googletest//:gtest_main",
     ],
 )
@@ -226,10 +230,29 @@ cc_library(
         "//containers:vector",
         "//data:aggregate",
         "//data:analyzer",
+        "//data:analyzer_utils",
         "//data:stock_cc_proto",
         "//trading:trading_state",
         "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/log",
+    ],
+)
+
+cc_test(
+    name = "macd_test",
+    size = "small",
+    srcs = ["macd_test.cc"],
+    deps = [
+        ":macd",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:reflection",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -284,6 +307,25 @@ cc_library(
         "//trading:pricing",
         "//trading:trading_state",
         "@abseil-cpp//absl/flags:flag",
+    ],
+)
+
+cc_test(
+    name = "profit_test",
+    size = "small",
+    srcs = ["profit_test.cc"],
+    deps = [
+        ":profit",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:reflection",
+        "@googletest//:gtest_main",
     ],
 )
 
