@@ -17,12 +17,11 @@ cc_library(
     srcs = ["simulate_handler.cc"],
     hdrs = ["simulate_handler.h"],
     deps = [
-        "//data:analyzer_cc_proto",
-        "//data:stock_cc_proto",
         "//services/mcp:tool_handler",
         "//services/proto:simulation_service_cc_grpc",
+        "//services/proto:simulation_service_cc_jsonrpc_schema",
+        "//services/proto:simulation_service_cc_proto",
         "@jsoncpp",
-        "@protobuf",
     ],
 )
 

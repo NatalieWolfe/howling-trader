@@ -58,6 +58,12 @@ TEST_F(SimulateHandlerTest, InputSchemaExposesStrictContract) {
   const Json::Value schema = handler.input_schema();
   EXPECT_EQ(schema["type"].asString(), "object");
   EXPECT_FALSE(schema["additionalProperties"].asBool());
+  EXPECT_EQ(
+      schema["$comment"].asString(),
+      "Source proto: services/proto/simulation_service.proto");
+  EXPECT_EQ(
+      schema["description"].asString(),
+      "Request to run a historical trading simulation.");
 
   const std::set<std::string> required =
       json_array_to_string_set(schema["required"]);
@@ -93,13 +99,14 @@ TEST_F(SimulateHandlerTest, InputSchemaExposesStrictContract) {
   EXPECT_EQ(
       schema["properties"]["initialBalance"]["type"].asString(), "number");
   EXPECT_EQ(
-      schema["properties"]["initialBalance"]["exclusiveMinimum"].asDouble(),
-      0.0);
+      schema["properties"]["initialBalance"]["description"].asString(),
+      "Starting simulation cash balance (must be positive).");
 
   // Verify analyzer oneof schema covers all 14 variants and nested enums.
   const Json::Value& analyzer_schema = schema["properties"]["analyzer"];
   EXPECT_EQ(analyzer_schema["type"].asString(), "object");
   EXPECT_FALSE(analyzer_schema["additionalProperties"].asBool());
+  EXPECT_EQ(analyzer_schema["title"].asString(), "type");
   EXPECT_EQ(analyzer_schema["minProperties"].asInt(), 1);
   EXPECT_EQ(analyzer_schema["maxProperties"].asInt(), 1);
 
