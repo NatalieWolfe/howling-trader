@@ -22,6 +22,7 @@ cc_library(
         "//services/proto:simulation_service_cc_jsonrpc",
         "//services/proto:simulation_service_cc_jsonrpc_schema",
         "//services/proto:simulation_service_cc_proto",
+        "@abseil-cpp//absl/status",
         "@grpc//:grpc++",
         "@jsoncpp",
     ],

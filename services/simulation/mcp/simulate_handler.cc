@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "absl/status/status.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/status.h"
 #include "services/mcp/tool_handler.h"
@@ -15,51 +16,6 @@
 #include "json/value.h"
 
 namespace howling::simulation_mcp {
-namespace {
-
-constexpr std::string_view status_code_name(grpc::StatusCode code) {
-  switch (code) {
-    case grpc::StatusCode::OK:
-      return "OK";
-    case grpc::StatusCode::CANCELLED:
-      return "CANCELLED";
-    case grpc::StatusCode::UNKNOWN:
-      return "UNKNOWN";
-    case grpc::StatusCode::INVALID_ARGUMENT:
-      return "INVALID_ARGUMENT";
-    case grpc::StatusCode::DEADLINE_EXCEEDED:
-      return "DEADLINE_EXCEEDED";
-    case grpc::StatusCode::NOT_FOUND:
-      return "NOT_FOUND";
-    case grpc::StatusCode::ALREADY_EXISTS:
-      return "ALREADY_EXISTS";
-    case grpc::StatusCode::PERMISSION_DENIED:
-      return "PERMISSION_DENIED";
-    case grpc::StatusCode::UNAUTHENTICATED:
-      return "UNAUTHENTICATED";
-    case grpc::StatusCode::RESOURCE_EXHAUSTED:
-      return "RESOURCE_EXHAUSTED";
-    case grpc::StatusCode::FAILED_PRECONDITION:
-      return "FAILED_PRECONDITION";
-    case grpc::StatusCode::ABORTED:
-      return "ABORTED";
-    case grpc::StatusCode::OUT_OF_RANGE:
-      return "OUT_OF_RANGE";
-    case grpc::StatusCode::UNIMPLEMENTED:
-      return "UNIMPLEMENTED";
-    case grpc::StatusCode::INTERNAL:
-      return "INTERNAL";
-    case grpc::StatusCode::UNAVAILABLE:
-      return "UNAVAILABLE";
-    case grpc::StatusCode::DATA_LOSS:
-      return "DATA_LOSS";
-    case grpc::StatusCode::DO_NOT_USE:
-      return "DO_NOT_USE";
-  }
-  return "UNKNOWN";
-}
-
-} // namespace
 
 simulate_handler::simulate_handler(
     SimulationService::StubInterface& stub, simulate_handler_options options)
@@ -112,7 +68,8 @@ mcp::tool_result simulate_handler::call(const Json::Value& arguments) {
     return mcp::tool_result::error(
         std::format(
             "SimulationService.Simulate failed ({}): {}",
-            status_code_name(rpc_status.error_code()),
+            absl::StatusCodeToStringView(
+                static_cast<absl::StatusCode>(rpc_status.error_code())),
             rpc_status.error_message()));
   }
 
