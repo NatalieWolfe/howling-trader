@@ -267,8 +267,9 @@ void emit_converter_source(
 std::string choose_raw_string_delimiter(std::string_view content) {
   std::string delimiter = "jsonrpc";
   int suffix = 0;
-  while (content.find(")" + delimiter + "\"") != std::string_view::npos) {
-    delimiter = "jsonrpc_" + std::to_string(suffix++);
+  while (content.find(std::format("){}\"", delimiter)) !=
+         std::string_view::npos) {
+    delimiter = std::format("jsonrpc_{}", suffix++);
   }
   return delimiter;
 }
@@ -323,7 +324,7 @@ bool jsonrpc_code_generator::_generate_schema(
 
   {
     std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> output(
-        generator_context.Open(stem + ".schema.pb.h"));
+        generator_context.Open(std::format("{}.schema.pb.h", stem)));
     google::protobuf::io::Printer printer(output.get(), '$');
 
     printer.Print(
@@ -363,7 +364,7 @@ bool jsonrpc_code_generator::_generate_schema(
 
   {
     std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> output(
-        generator_context.Open(stem + ".schema.pb.cc"));
+        generator_context.Open(std::format("{}.schema.pb.cc", stem)));
     google::protobuf::io::Printer printer(output.get(), '$');
 
     printer.Print(
