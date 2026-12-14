@@ -1,6 +1,7 @@
 #include "services/simulation/service.h"
 
 #include <chrono>
+#include <cmath>
 #include <generator>
 #include <memory>
 #include <optional>
@@ -38,11 +39,15 @@ grpc::Status validate_request(const SimulateRequest& req) {
   if (req.analyzer().type_case() == Analyzer::TYPE_NOT_SET) {
     return invalid_argument("analyzer.type not specified");
   }
+  if (req.analyzer().type_case() == Analyzer::kZigZag) {
+    return invalid_argument(
+        "zig_zag analyzer is not supported without full history");
+  }
   if (!req.has_start_at()) {
     return invalid_argument("start_at not specified");
   }
   if (!req.has_end_at()) return invalid_argument("end_at not specified");
-  if (req.initial_balance() <= 0) {
+  if (!std::isfinite(req.initial_balance()) || req.initial_balance() <= 0) {
     return invalid_argument("initial_balance not a positive number");
   }
 
