@@ -1,6 +1,7 @@
 #include "tooling/cc_proto_jsonrpc/code_generator.h"
 
 #include <cstdint>
+#include <format>
 #include <stdexcept>
 #include <string>
 
@@ -27,8 +28,8 @@ bool jsonrpc_code_generator::Generate(
   }
 
   if (error != nullptr) {
-    *error = "Unknown parameter '" + parameter +
-        "'; expected 'converter' or 'schema'.";
+    *error = std::format(
+        "Unknown parameter '{}'; expected 'converter' or 'schema'.", parameter);
   }
   return false;
 }
