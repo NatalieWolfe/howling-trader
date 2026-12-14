@@ -3,6 +3,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -20,24 +21,6 @@ struct extracted_comment {
   std::string description;
   bool is_required = false;
 };
-
-bool strip_marker_token(std::string_view& text, std::string_view marker) {
-  if (text == marker) {
-    text = {};
-    return true;
-  }
-  if (text.starts_with(marker) && text.size() > marker.size() &&
-      text[marker.size()] == ' ') {
-    text = howling::trim(text.substr(marker.size()));
-    return true;
-  }
-  if (text.ends_with(marker) && text.size() > marker.size() &&
-      text[text.size() - marker.size() - 1] == ' ') {
-    text = howling::trim(text.substr(0, text.size() - marker.size()));
-    return true;
-  }
-  return false;
-}
 
 extracted_comment extract_comment(const google::protobuf::SourceLocation& loc) {
   std::string_view raw = loc.leading_comments;
@@ -63,14 +46,16 @@ extracted_comment extract_comment(const google::protobuf::SourceLocation& loc) {
     position = newline_position + 1;
   }
 
-  std::string_view trimmed_brief = brief;
+  static const std::regex REQUIRED_PATTERN(R"((^|\s)Required\.(?=\s|$))");
+  static const std::regex OPTIONAL_PATTERN(R"((^|\s)Optional\.(?=\s|$))");
+
   extracted_comment result;
-  if (strip_marker_token(trimmed_brief, "Required.")) {
+  if (std::regex_search(brief, REQUIRED_PATTERN)) {
     result.is_required = true;
-  } else {
-    strip_marker_token(trimmed_brief, "Optional.");
+    brief = std::regex_replace(brief, REQUIRED_PATTERN, "");
   }
-  result.description = std::string(trimmed_brief);
+  brief = std::regex_replace(brief, OPTIONAL_PATTERN, "");
+  result.description = std::string(howling::trim(brief));
   return result;
 }
 

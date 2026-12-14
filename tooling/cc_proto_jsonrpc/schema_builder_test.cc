@@ -95,7 +95,7 @@ TEST_F(SchemaBuilderTest, BuildsScalarsCommentsRequiredTimestampAndDuration) {
           optional int32 max_retries = 2;
           // Start timestamp. Required.
           google.protobuf.Timestamp start_at = 3;
-          // Maximum execution duration. Optional.
+          // Maximum execution duration. Optional. Default 30s.
           google.protobuf.Duration timeout = 4;
           // Large identifier.
           int64 request_id = 5;
@@ -140,7 +140,7 @@ TEST_F(SchemaBuilderTest, BuildsScalarsCommentsRequiredTimestampAndDuration) {
       R"(^-?[0-9]+(\.[0-9]{1,9})?s$)");
   EXPECT_EQ(
       schema["properties"]["timeout"]["description"].asString(),
-      "Maximum execution duration.");
+      "Maximum execution duration. Default 30s.");
   EXPECT_EQ(
       json_array_to_set(schema["properties"]["requestId"]["type"]),
       (std::set<std::string>{"string", "integer"}));
