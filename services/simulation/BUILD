@@ -33,6 +33,7 @@ cc_library(
     deps = [
         "//data:aggregate",
         "//data:analyzer",
+        "//data:analyzer_validator",
         "//data:candle_cc_proto",
         "//data:load_analyzer",
         "//data:market_cc_proto",
@@ -56,6 +57,8 @@ cc_test(
     deps = [
         ":service",
         "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:market_cc_proto",
         "//data:stock_cc_proto",
         "//services:database",
         "//services:mock_database",

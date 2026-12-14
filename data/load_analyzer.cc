@@ -9,6 +9,7 @@
 #include "data/analyzer.h"
 #include "data/analyzer.pb.h"
 #include "data/analyzer_utils.h"
+#include "data/analyzer_validator.h"
 #include "data/analyzers/atr.h"
 #include "data/analyzers/bollinger.h"
 #include "data/analyzers/cmf.h"
@@ -26,86 +27,9 @@
 #include "data/stock.pb.h"
 
 namespace howling {
+namespace {
 
-std::unique_ptr<analyzer>
-load_analyzer(std::string_view name, const stock::History& history) {
-  if (name.empty() || name == "noop") {
-    return std::make_unique<noop_analyzer>();
-  }
-  if (name == "atr" || name == "atr1") {
-    return std::make_unique<atr_analyzer>(&aggregations::one_minute);
-  }
-  if (name == "atr5") {
-    return std::make_unique<atr_analyzer>(&aggregations::five_minute);
-  }
-  if (name == "atr20") {
-    return std::make_unique<atr_analyzer>(&aggregations::twenty_minute);
-  }
-  if (name == "bollinger") return std::make_unique<bollinger_analyzer>();
-  if (name == "cmf" || name == "cmf1") {
-    return std::make_unique<cmf_analyzer>(&aggregations::one_minute);
-  }
-  if (name == "cmf5") {
-    return std::make_unique<cmf_analyzer>(&aggregations::five_minute);
-  }
-  if (name == "cmf20") {
-    return std::make_unique<cmf_analyzer>(&aggregations::twenty_minute);
-  }
-  if (name == "ema_ribbon" || name == "ema_ribbon1") {
-    return std::make_unique<ema_ribbon_analyzer>(&aggregations::one_minute);
-  }
-  if (name == "ema_ribbon5") {
-    return std::make_unique<ema_ribbon_analyzer>(&aggregations::five_minute);
-  }
-  if (name == "ema_ribbon20") {
-    return std::make_unique<ema_ribbon_analyzer>(&aggregations::twenty_minute);
-  }
-  if (name == "gap_momentum") return std::make_unique<gap_momentum_analyzer>();
-  if (name == "howling") return std::make_unique<howling_analyzer>();
-  if (name == "macd" || name == "macd1") {
-    return std::make_unique<macd_crossover_analyzer>(&aggregations::one_minute);
-  }
-  if (name == "macd5") {
-    return std::make_unique<macd_crossover_analyzer>(
-        &aggregations::five_minute);
-  }
-  if (name == "macd20") {
-    return std::make_unique<macd_crossover_analyzer>(
-        &aggregations::twenty_minute);
-  }
-  if (name == "market_hours") {
-    return std::make_unique<market_hours_analyzer>();
-  }
-  if (name == "pivot_points") {
-    return std::make_unique<pivot_points_analyzer>();
-  }
-  if (name == "profit") return std::make_unique<profit_analyzer>();
-  if (name == "rsi" || name == "rsi1") {
-    return std::make_unique<rsi_analyzer>(&aggregations::one_minute);
-  }
-  if (name == "rsi5") {
-    return std::make_unique<rsi_analyzer>(&aggregations::five_minute);
-  }
-  if (name == "rsi20") {
-    return std::make_unique<rsi_analyzer>(&aggregations::twenty_minute);
-  }
-  if (name == "vwap") return std::make_unique<vwap_analyzer>();
-  if (name == "zig_zag" || name == "optimal") {
-    if (history.candles().empty()) {
-      throw std::runtime_error(
-          "ZigZag analyzer requires fore-knowledge of market movements.");
-    }
-    return std::make_unique<zig_zag_analyzer>(
-        history, zig_zag_analyzer::options{.threshold = 0.5});
-  }
-  throw std::runtime_error(absl::StrCat("Unknown analyzer: ", name));
-}
-
-std::unique_ptr<analyzer> load_analyzer(std::string_view name) {
-  return load_analyzer(name, stock::History::default_instance());
-}
-
-std::unique_ptr<analyzer> load_analyzer(const Analyzer& opts) {
+std::unique_ptr<analyzer> load_analyzer_node(const Analyzer& opts) {
   switch (opts.type_case()) {
     case Analyzer::NOOP: {
       return std::make_unique<noop_analyzer>();
@@ -307,6 +231,91 @@ std::unique_ptr<analyzer> load_analyzer(const Analyzer& opts) {
     }
   }
   throw std::runtime_error("Unreachable code reached in load_analyzer.");
+}
+
+} // namespace
+
+std::unique_ptr<analyzer>
+load_analyzer(std::string_view name, const stock::History& history) {
+  if (name.empty() || name == "noop") {
+    return std::make_unique<noop_analyzer>();
+  }
+  if (name == "atr" || name == "atr1") {
+    return std::make_unique<atr_analyzer>(&aggregations::one_minute);
+  }
+  if (name == "atr5") {
+    return std::make_unique<atr_analyzer>(&aggregations::five_minute);
+  }
+  if (name == "atr20") {
+    return std::make_unique<atr_analyzer>(&aggregations::twenty_minute);
+  }
+  if (name == "bollinger") return std::make_unique<bollinger_analyzer>();
+  if (name == "cmf" || name == "cmf1") {
+    return std::make_unique<cmf_analyzer>(&aggregations::one_minute);
+  }
+  if (name == "cmf5") {
+    return std::make_unique<cmf_analyzer>(&aggregations::five_minute);
+  }
+  if (name == "cmf20") {
+    return std::make_unique<cmf_analyzer>(&aggregations::twenty_minute);
+  }
+  if (name == "ema_ribbon" || name == "ema_ribbon1") {
+    return std::make_unique<ema_ribbon_analyzer>(&aggregations::one_minute);
+  }
+  if (name == "ema_ribbon5") {
+    return std::make_unique<ema_ribbon_analyzer>(&aggregations::five_minute);
+  }
+  if (name == "ema_ribbon20") {
+    return std::make_unique<ema_ribbon_analyzer>(&aggregations::twenty_minute);
+  }
+  if (name == "gap_momentum") return std::make_unique<gap_momentum_analyzer>();
+  if (name == "howling") return std::make_unique<howling_analyzer>();
+  if (name == "macd" || name == "macd1") {
+    return std::make_unique<macd_crossover_analyzer>(&aggregations::one_minute);
+  }
+  if (name == "macd5") {
+    return std::make_unique<macd_crossover_analyzer>(
+        &aggregations::five_minute);
+  }
+  if (name == "macd20") {
+    return std::make_unique<macd_crossover_analyzer>(
+        &aggregations::twenty_minute);
+  }
+  if (name == "market_hours") {
+    return std::make_unique<market_hours_analyzer>();
+  }
+  if (name == "pivot_points") {
+    return std::make_unique<pivot_points_analyzer>();
+  }
+  if (name == "profit") return std::make_unique<profit_analyzer>();
+  if (name == "rsi" || name == "rsi1") {
+    return std::make_unique<rsi_analyzer>(&aggregations::one_minute);
+  }
+  if (name == "rsi5") {
+    return std::make_unique<rsi_analyzer>(&aggregations::five_minute);
+  }
+  if (name == "rsi20") {
+    return std::make_unique<rsi_analyzer>(&aggregations::twenty_minute);
+  }
+  if (name == "vwap") return std::make_unique<vwap_analyzer>();
+  if (name == "zig_zag" || name == "optimal") {
+    if (history.candles().empty()) {
+      throw std::runtime_error(
+          "ZigZag analyzer requires fore-knowledge of market movements.");
+    }
+    return std::make_unique<zig_zag_analyzer>(
+        history, zig_zag_analyzer::options{.threshold = 0.5});
+  }
+  throw std::runtime_error(absl::StrCat("Unknown analyzer: ", name));
+}
+
+std::unique_ptr<analyzer> load_analyzer(std::string_view name) {
+  return load_analyzer(name, stock::History::default_instance());
+}
+
+std::unique_ptr<analyzer> load_analyzer(const Analyzer& opts) {
+  validate_analyzer(opts);
+  return load_analyzer_node(opts);
 }
 
 } // namespace howling

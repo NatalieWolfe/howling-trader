@@ -85,6 +85,29 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "analyzer_validator",
+    srcs = ["analyzer_validator.cc"],
+    hdrs = ["analyzer_validator.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":analyzer_cc_proto",
+    ],
+)
+
+cc_test(
+    name = "analyzer_validator_test",
+    size = "small",
+    srcs = ["analyzer_validator_test.cc"],
+    deps = [
+        ":analyzer_cc_proto",
+        ":analyzer_validator",
+        ":load_analyzer",
+        ":stock_cc_proto",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_test(
     name = "analyzer_utils_test",
     srcs = ["analyzer_utils_test.cc"],
@@ -126,6 +149,7 @@ cc_library(
         ":analyzer",
         ":analyzer_cc_proto",
         ":analyzer_utils",
+        ":analyzer_validator",
         ":stock_cc_proto",
         "//data/analyzers:atr",
         "//data/analyzers:bollinger",

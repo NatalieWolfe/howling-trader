@@ -1,0 +1,451 @@
+#include "data/analyzer_validator.h"
+
+#include <limits>
+#include <memory>
+#include <stdexcept>
+
+#include "data/analyzer.pb.h"
+#include "data/load_analyzer.h"
+#include "data/stock.pb.h"
+#include "gtest/gtest.h"
+
+namespace howling {
+namespace {
+
+constexpr double QUIET_NAN = std::numeric_limits<double>::quiet_NaN();
+constexpr double POS_INF = std::numeric_limits<double>::infinity();
+constexpr double NEG_INF = -std::numeric_limits<double>::infinity();
+constexpr float FLOAT_NAN = std::numeric_limits<float>::quiet_NaN();
+constexpr float FLOAT_INF = std::numeric_limits<float>::infinity();
+
+TEST(AnalyzerValidatorTest, ExposesExpectedLimitConstants) {
+  EXPECT_EQ(MAX_ANALYZER_DEPTH, 64);
+  EXPECT_EQ(MAX_ANALYZER_NODES, 256);
+  EXPECT_EQ(MAX_WINDOW_SIZE, 10'000);
+}
+
+TEST(AnalyzerValidatorTest, RejectsUnsetType) {
+  Analyzer proto;
+  EXPECT_THROW(validate_analyzer(proto), std::invalid_argument);
+  EXPECT_THROW((void)load_analyzer(proto), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, AcceptsNoopAndHowling) {
+  Analyzer noop;
+  noop.mutable_noop();
+  EXPECT_NO_THROW(validate_analyzer(noop));
+
+  Analyzer howling_proto;
+  howling_proto.mutable_howling();
+  EXPECT_NO_THROW(validate_analyzer(howling_proto));
+}
+
+TEST(AnalyzerValidatorTest, RejectsZigZagProtoWhilePreservingStringLoader) {
+  Analyzer zig_zag;
+  zig_zag.mutable_zig_zag()->set_threshold(0.05);
+  EXPECT_THROW(validate_analyzer(zig_zag), std::invalid_argument);
+  EXPECT_THROW((void)load_analyzer(zig_zag), std::invalid_argument);
+
+  stock::History history;
+  history.set_symbol(stock::NVDA);
+  for (int i = 0; i < 3; ++i) {
+    Candle* candle = history.add_candles();
+    candle->set_open(100.0 + i);
+    candle->set_high(101.0 + i);
+    candle->set_low(99.0 + i);
+    candle->set_close(100.5 + i);
+  }
+  std::unique_ptr<analyzer> cli_zig_zag = load_analyzer("zig_zag", history);
+  EXPECT_NE(cli_zig_zag, nullptr);
+}
+
+TEST(AnalyzerValidatorTest, ValidatesAtrOptions) {
+  Analyzer valid;
+  valid.mutable_atr()->set_candle_period(Analyzer::ONE);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_atr()->set_candle_period(Analyzer::FIVE);
+  valid.mutable_atr()->set_period(10);
+  valid.mutable_atr()->set_baseline_period(30);
+  valid.mutable_atr()->set_high_volatility_ratio(2.0);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer missing_period;
+  missing_period.mutable_atr();
+  EXPECT_THROW(validate_analyzer(missing_period), std::invalid_argument);
+
+  Analyzer unknown_period;
+  unknown_period.mutable_atr()->set_candle_period(
+      static_cast<Analyzer::Period>(99));
+  EXPECT_THROW(validate_analyzer(unknown_period), std::invalid_argument);
+
+  Analyzer bad_period = valid;
+  bad_period.mutable_atr()->set_period(-1);
+  EXPECT_THROW(validate_analyzer(bad_period), std::invalid_argument);
+
+  Analyzer bad_baseline = valid;
+  bad_baseline.mutable_atr()->set_baseline_period(-5);
+  EXPECT_THROW(validate_analyzer(bad_baseline), std::invalid_argument);
+
+  for (const double bad_ratio : {-0.1, QUIET_NAN, POS_INF, NEG_INF}) {
+    Analyzer bad_atr = valid;
+    bad_atr.mutable_atr()->set_high_volatility_ratio(bad_ratio);
+    EXPECT_THROW(validate_analyzer(bad_atr), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesBollingerOptions) {
+  Analyzer valid;
+  valid.mutable_bollinger();
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_bollinger()->set_confidence_scaler(2.5);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  for (const double bad_scaler : {-1.0, QUIET_NAN, POS_INF, NEG_INF}) {
+    Analyzer bad;
+    bad.mutable_bollinger()->set_confidence_scaler(bad_scaler);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesCmfOptions) {
+  Analyzer valid;
+  valid.mutable_cmf()->set_period(Analyzer::TWENTY);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_cmf()->set_lookback_periods(14);
+  valid.mutable_cmf()->set_threshold(0.25);
+  valid.mutable_cmf()->set_confidence_scaler(1.5);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer missing_period;
+  missing_period.mutable_cmf();
+  EXPECT_THROW(validate_analyzer(missing_period), std::invalid_argument);
+
+  Analyzer bad_lookback = valid;
+  bad_lookback.mutable_cmf()->set_lookback_periods(-1);
+  EXPECT_THROW(validate_analyzer(bad_lookback), std::invalid_argument);
+
+  for (const double bad_threshold : {-0.01, 1.0, 1.5, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_cmf()->set_threshold(bad_threshold);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+
+  for (const double bad_scaler : {-0.5, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_cmf()->set_confidence_scaler(bad_scaler);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesEmaRibbonOptions) {
+  Analyzer valid;
+  valid.mutable_ema_ribbon()->set_candle_period(Analyzer::ONE);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_ema_ribbon()->add_periods(5);
+  valid.mutable_ema_ribbon()->add_periods(13);
+  valid.mutable_ema_ribbon()->set_min_spread_ratio(0.002);
+  valid.mutable_ema_ribbon()->set_confidence_scaler(50.0);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer missing_period;
+  missing_period.mutable_ema_ribbon();
+  EXPECT_THROW(validate_analyzer(missing_period), std::invalid_argument);
+
+  Analyzer single_period;
+  single_period.mutable_ema_ribbon()->set_candle_period(Analyzer::ONE);
+  single_period.mutable_ema_ribbon()->add_periods(9);
+  EXPECT_THROW(validate_analyzer(single_period), std::invalid_argument);
+
+  Analyzer non_positive_period;
+  non_positive_period.mutable_ema_ribbon()->set_candle_period(Analyzer::ONE);
+  non_positive_period.mutable_ema_ribbon()->add_periods(9);
+  non_positive_period.mutable_ema_ribbon()->add_periods(0);
+  EXPECT_THROW(validate_analyzer(non_positive_period), std::invalid_argument);
+
+  Analyzer duplicate_period;
+  duplicate_period.mutable_ema_ribbon()->set_candle_period(Analyzer::ONE);
+  duplicate_period.mutable_ema_ribbon()->add_periods(9);
+  duplicate_period.mutable_ema_ribbon()->add_periods(21);
+  duplicate_period.mutable_ema_ribbon()->add_periods(9);
+  EXPECT_THROW(validate_analyzer(duplicate_period), std::invalid_argument);
+
+  for (const double bad_spread : {-0.001, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_ema_ribbon()->set_min_spread_ratio(bad_spread);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+
+  for (const double bad_scaler : {-1.0, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_ema_ribbon()->set_confidence_scaler(bad_scaler);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesGapMomentumOptions) {
+  Analyzer valid;
+  valid.mutable_gap_momentum();
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_gap_momentum()->set_momentum_gap_threshold(0.02);
+  valid.mutable_gap_momentum()->set_fill_gap_threshold(0.03);
+  valid.mutable_gap_momentum()->set_high_relative_volume(1.5);
+  valid.mutable_gap_momentum()->set_low_relative_volume(0.8);
+  valid.mutable_gap_momentum()->set_opening_window_minutes(10);
+  valid.mutable_gap_momentum()->set_active_window_minutes(10);
+  valid.mutable_gap_momentum()->set_volume_baseline_days(5);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  for (const double bad_value : {-0.1, QUIET_NAN, POS_INF}) {
+    Analyzer bad_momentum = valid;
+    bad_momentum.mutable_gap_momentum()->set_momentum_gap_threshold(bad_value);
+    EXPECT_THROW(validate_analyzer(bad_momentum), std::invalid_argument);
+
+    Analyzer bad_fill = valid;
+    bad_fill.mutable_gap_momentum()->set_fill_gap_threshold(bad_value);
+    EXPECT_THROW(validate_analyzer(bad_fill), std::invalid_argument);
+
+    Analyzer bad_high_vol = valid;
+    bad_high_vol.mutable_gap_momentum()->set_high_relative_volume(bad_value);
+    EXPECT_THROW(validate_analyzer(bad_high_vol), std::invalid_argument);
+
+    Analyzer bad_low_vol = valid;
+    bad_low_vol.mutable_gap_momentum()->set_low_relative_volume(bad_value);
+    EXPECT_THROW(validate_analyzer(bad_low_vol), std::invalid_argument);
+  }
+
+  Analyzer bad_opening;
+  bad_opening.mutable_gap_momentum()->set_opening_window_minutes(-1);
+  EXPECT_THROW(validate_analyzer(bad_opening), std::invalid_argument);
+
+  Analyzer bad_active;
+  bad_active.mutable_gap_momentum()->set_active_window_minutes(-1);
+  EXPECT_THROW(validate_analyzer(bad_active), std::invalid_argument);
+
+  Analyzer bad_baseline;
+  bad_baseline.mutable_gap_momentum()->set_volume_baseline_days(-1);
+  EXPECT_THROW(validate_analyzer(bad_baseline), std::invalid_argument);
+
+  Analyzer inverted_windows;
+  inverted_windows.mutable_gap_momentum()->set_opening_window_minutes(20);
+  inverted_windows.mutable_gap_momentum()->set_active_window_minutes(10);
+  EXPECT_THROW(validate_analyzer(inverted_windows), std::invalid_argument);
+
+  Analyzer exceeds_default_active;
+  exceeds_default_active.mutable_gap_momentum()->set_opening_window_minutes(91);
+  EXPECT_THROW(
+      validate_analyzer(exceeds_default_active), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, ValidatesMacdOptions) {
+  Analyzer valid;
+  valid.mutable_macd()->set_period(Analyzer::FIVE);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_macd()->set_crossover_scaler(2.5);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer missing_period;
+  missing_period.mutable_macd();
+  EXPECT_THROW(validate_analyzer(missing_period), std::invalid_argument);
+
+  for (const double bad_scaler : {-2.0, QUIET_NAN, POS_INF, NEG_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_macd()->set_crossover_scaler(bad_scaler);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesMarketHoursOptions) {
+  Analyzer valid;
+  valid.mutable_market_hours();
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_market_hours()->set_open_hour(9.5f);
+  valid.mutable_market_hours()->set_close_hour(24.0f);
+  valid.mutable_market_hours()->set_taper_start_hour(0.0f);
+  valid.mutable_market_hours()->set_buy_cutoff_hour(0.0f);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer inverted_hours;
+  inverted_hours.mutable_market_hours()->set_open_hour(16.0f);
+  inverted_hours.mutable_market_hours()->set_close_hour(15.0f);
+  EXPECT_THROW(validate_analyzer(inverted_hours), std::invalid_argument);
+
+  Analyzer equal_hours;
+  equal_hours.mutable_market_hours()->set_open_hour(12.0f);
+  equal_hours.mutable_market_hours()->set_close_hour(12.0f);
+  EXPECT_THROW(validate_analyzer(equal_hours), std::invalid_argument);
+
+  Analyzer out_of_range_open;
+  out_of_range_open.mutable_market_hours()->set_open_hour(24.0f);
+  EXPECT_THROW(validate_analyzer(out_of_range_open), std::invalid_argument);
+
+  Analyzer negative_open;
+  negative_open.mutable_market_hours()->set_open_hour(-1.0f);
+  EXPECT_THROW(validate_analyzer(negative_open), std::invalid_argument);
+
+  Analyzer out_of_range_close;
+  out_of_range_close.mutable_market_hours()->set_close_hour(24.5f);
+  EXPECT_THROW(validate_analyzer(out_of_range_close), std::invalid_argument);
+
+  Analyzer inverted_taper;
+  inverted_taper.mutable_market_hours()->set_taper_start_hour(15.5f);
+  inverted_taper.mutable_market_hours()->set_buy_cutoff_hour(15.0f);
+  EXPECT_THROW(validate_analyzer(inverted_taper), std::invalid_argument);
+
+  Analyzer negative_taper;
+  negative_taper.mutable_market_hours()->set_taper_start_hour(-0.5f);
+  EXPECT_THROW(validate_analyzer(negative_taper), std::invalid_argument);
+
+  Analyzer cutoff_past_day;
+  cutoff_past_day.mutable_market_hours()->set_buy_cutoff_hour(24.5f);
+  EXPECT_THROW(validate_analyzer(cutoff_past_day), std::invalid_argument);
+
+  for (const float bad_float : {FLOAT_NAN, FLOAT_INF}) {
+    Analyzer bad_open;
+    bad_open.mutable_market_hours()->set_open_hour(bad_float);
+    EXPECT_THROW(validate_analyzer(bad_open), std::invalid_argument);
+
+    Analyzer bad_close;
+    bad_close.mutable_market_hours()->set_close_hour(bad_float);
+    EXPECT_THROW(validate_analyzer(bad_close), std::invalid_argument);
+
+    Analyzer bad_taper;
+    bad_taper.mutable_market_hours()->set_taper_start_hour(bad_float);
+    EXPECT_THROW(validate_analyzer(bad_taper), std::invalid_argument);
+
+    Analyzer bad_cutoff;
+    bad_cutoff.mutable_market_hours()->set_buy_cutoff_hour(bad_float);
+    EXPECT_THROW(validate_analyzer(bad_cutoff), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesPivotPointsOptions) {
+  Analyzer valid;
+  valid.mutable_pivot_points();
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_pivot_points()->set_proximity_threshold(0.01);
+  valid.mutable_pivot_points()->set_confidence_scaler(1.5);
+  valid.mutable_pivot_points()->set_major_confidence(1.0);
+  valid.mutable_pivot_points()->set_minor_confidence(0.5);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  for (const double bad_proximity : {-0.1, 1.0, 1.5, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_pivot_points()->set_proximity_threshold(bad_proximity);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+
+  for (const double bad_scaler : {-0.1, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_pivot_points()->set_confidence_scaler(bad_scaler);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+
+  for (const double bad_conf : {-0.1, 1.1, QUIET_NAN, POS_INF}) {
+    Analyzer bad_major = valid;
+    bad_major.mutable_pivot_points()->set_major_confidence(bad_conf);
+    EXPECT_THROW(validate_analyzer(bad_major), std::invalid_argument);
+
+    Analyzer bad_minor = valid;
+    bad_minor.mutable_pivot_points()->set_minor_confidence(bad_conf);
+    EXPECT_THROW(validate_analyzer(bad_minor), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesProfitOptions) {
+  Analyzer valid;
+  valid.mutable_profit();
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_profit()->set_minimum_profit(0.25);
+  valid.mutable_profit()->set_confidence_scaler(0.5);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  for (const double bad_value : {0.0, -0.1, QUIET_NAN, POS_INF, NEG_INF}) {
+    Analyzer bad_min;
+    bad_min.mutable_profit()->set_minimum_profit(bad_value);
+    EXPECT_THROW(validate_analyzer(bad_min), std::invalid_argument);
+
+    Analyzer bad_scaler;
+    bad_scaler.mutable_profit()->set_confidence_scaler(bad_value);
+    EXPECT_THROW(validate_analyzer(bad_scaler), std::invalid_argument);
+  }
+}
+
+TEST(AnalyzerValidatorTest, ValidatesRsiOptions) {
+  Analyzer valid;
+  valid.mutable_rsi()->set_candle_period(Analyzer::ONE);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_rsi()->set_period(10);
+  valid.mutable_rsi()->set_oversold_threshold(25.0);
+  valid.mutable_rsi()->set_overbought_threshold(75.0);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer missing_period;
+  missing_period.mutable_rsi();
+  EXPECT_THROW(validate_analyzer(missing_period), std::invalid_argument);
+
+  Analyzer bad_period = valid;
+  bad_period.mutable_rsi()->set_period(-1);
+  EXPECT_THROW(validate_analyzer(bad_period), std::invalid_argument);
+
+  Analyzer negative_oversold = valid;
+  negative_oversold.mutable_rsi()->set_oversold_threshold(-5.0);
+  EXPECT_THROW(validate_analyzer(negative_oversold), std::invalid_argument);
+
+  Analyzer inverted_thresholds;
+  inverted_thresholds.mutable_rsi()->set_candle_period(Analyzer::ONE);
+  inverted_thresholds.mutable_rsi()->set_oversold_threshold(70.0);
+  EXPECT_THROW(validate_analyzer(inverted_thresholds), std::invalid_argument);
+
+  Analyzer too_high_overbought = valid;
+  too_high_overbought.mutable_rsi()->set_overbought_threshold(100.0);
+  EXPECT_THROW(validate_analyzer(too_high_overbought), std::invalid_argument);
+
+  Analyzer nan_oversold = valid;
+  nan_oversold.mutable_rsi()->set_oversold_threshold(QUIET_NAN);
+  EXPECT_THROW(validate_analyzer(nan_oversold), std::invalid_argument);
+
+  Analyzer inf_overbought = valid;
+  inf_overbought.mutable_rsi()->set_overbought_threshold(POS_INF);
+  EXPECT_THROW(validate_analyzer(inf_overbought), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, ValidatesVwapOptions) {
+  Analyzer valid;
+  valid.mutable_vwap();
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_vwap()->set_mode(Analyzer::Vwap::TREND_FILTER);
+  valid.mutable_vwap()->set_deviation_threshold(0.005);
+  valid.mutable_vwap()->set_min_candles(10);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  valid.mutable_vwap()->set_mode(Analyzer::Vwap::MEAN_REVERSION);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer unknown_mode = valid;
+  unknown_mode.mutable_vwap()->set_mode(static_cast<Analyzer::Vwap::Mode>(99));
+  EXPECT_THROW(validate_analyzer(unknown_mode), std::invalid_argument);
+
+  for (const double bad_dev : {-0.001, QUIET_NAN, POS_INF}) {
+    Analyzer bad = valid;
+    bad.mutable_vwap()->set_deviation_threshold(bad_dev);
+    EXPECT_THROW(validate_analyzer(bad), std::invalid_argument);
+  }
+
+  Analyzer bad_candles = valid;
+  bad_candles.mutable_vwap()->set_min_candles(-3);
+  EXPECT_THROW(validate_analyzer(bad_candles), std::invalid_argument);
+}
+
+} // namespace
+} // namespace howling
