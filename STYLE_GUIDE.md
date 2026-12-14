@@ -133,6 +133,12 @@ appropriate. Prefer `std::unique_ptr` and `std::shared_ptr` over raw `new`/
 `delete`. Use `[[nodiscard]]` for functions where ignoring the return value is
 likely a bug (e.g., `empty()`, `size()`). Use `std::views` pipe chains.
 
+## Reuse Existing Utilities
+Prefer existing repository utilities (such as `//strings:trim`, `//strings:json`,
+`//time:conversion`) and standard/third-party library helpers (such as
+`absl::StatusCodeToStringView`, `std::format`) over reimplementing equivalent
+helpers inline.
+
 ## Thread Safety
 Classes designed for multi-threaded use should explicitly state their
 thread-safety guarantees (e.g., "thread-safe," "thread-compatible," or
