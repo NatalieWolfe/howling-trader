@@ -102,7 +102,7 @@ bool jsonrpc_code_generator::_generate_converter(
 
   {
     std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> output(
-        generator_context.Open(stem + ".jsonrpc.pb.h"));
+        generator_context.Open(std::format("{}.jsonrpc.pb.h", stem)));
     google::protobuf::io::Printer printer(output.get(), '$');
 
     printer.Print(
@@ -170,7 +170,7 @@ bool jsonrpc_code_generator::_generate_converter(
 
   {
     std::unique_ptr<google::protobuf::io::ZeroCopyOutputStream> output(
-        generator_context.Open(stem + ".jsonrpc.pb.cc"));
+        generator_context.Open(std::format("{}.jsonrpc.pb.cc", stem)));
     google::protobuf::io::Printer printer(output.get(), '$');
 
     printer.Print(
@@ -186,6 +186,7 @@ bool jsonrpc_code_generator::_generate_converter(
 
     printer.Print(
         "\n"
+        "#include <format>\n"
         "#include <stdexcept>\n"
         "#include <string>\n"
         "#include <string_view>\n"
@@ -234,8 +235,8 @@ bool jsonrpc_code_generator::_generate_converter(
           "          raw_json, &message, make_parse_options());\n"
           "  if (!status.ok()) {\n"
           "    throw std::invalid_argument(\n"
-          "        \"Invalid $name$ ProtoJSON: \" + "
-          "std::string(status.message()));\n"
+          "        std::format(\"Invalid $name$ ProtoJSON: {}\",\n"
+          "            status.message()));\n"
           "  }\n"
           "  return message;\n"
           "}\n"
@@ -257,8 +258,9 @@ bool jsonrpc_code_generator::_generate_converter(
           "          message, &output, make_print_options());\n"
           "  if (!status.ok()) {\n"
           "    throw std::runtime_error(\n"
-          "        \"Failed to serialize $name$ to ProtoJSON: \" +\n"
-          "        std::string(status.message()));\n"
+          "        std::format(\"Failed to serialize $name$ to ProtoJSON: "
+          "{}\",\n"
+          "            status.message()));\n"
           "  }\n"
           "  return output;\n"
           "}\n"
