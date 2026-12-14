@@ -178,7 +178,7 @@ TEST_F(CodeGeneratorTest, GeneratesSchemaHeaderAndSourceWithComments) {
   EXPECT_THAT(source, HasSubstr("R\"jsonrpc("));
   EXPECT_THAT(source, HasSubstr("\"hostName\""));
   EXPECT_THAT(source, HasSubstr("\"required\":[\"hostName\"]"));
-  EXPECT_THAT(source, HasSubstr("Required. Target host name."));
+  EXPECT_THAT(source, HasSubstr("\"description\":\"Target host name.\""));
 }
 
 TEST_F(CodeGeneratorTest, AvoidsDelimiterCollisionInSchemaRawString) {
