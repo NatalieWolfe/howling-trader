@@ -54,8 +54,9 @@ void emit_namespace_close(
   if (!ns.empty()) printer.Print("} // namespace $ns$\n", "ns", ns);
 }
 
-std::string package_guard_macro(std::string_view package) {
-  std::string guard = "HOWLING_CC_PROTO_JSONRPC_NS_";
+std::string
+package_guard_macro(std::string_view prefix, std::string_view package) {
+  std::string guard(prefix);
   if (package.empty()) {
     guard.append("GLOBAL");
   } else {
@@ -69,7 +70,8 @@ void emit_converter_primary_templates(
     google::protobuf::io::Printer& printer,
     std::string_view package,
     std::string_view ns) {
-  const std::string guard = package_guard_macro(package);
+  const std::string guard =
+      package_guard_macro("HOWLING_CC_PROTO_JSONRPC_NS_", package);
   printer.Print("#ifndef $guard$\n#define $guard$\n", "guard", guard);
   emit_namespace_open(printer, ns);
   printer.Print(R"cpp(template <typename T>
@@ -269,9 +271,26 @@ std::string choose_raw_string_delimiter(std::string_view content) {
   int suffix = 0;
   while (content.find(std::format("){}\"", delimiter)) !=
          std::string_view::npos) {
-    delimiter = std::format("jsonrpc_{}", suffix++);
+    delimiter = std::format("jsonrpc_{}", suffix);
+    ++suffix;
   }
   return delimiter;
+}
+
+void emit_schema_primary_template(
+    google::protobuf::io::Printer& printer,
+    std::string_view package,
+    std::string_view ns) {
+  const std::string guard =
+      package_guard_macro("HOWLING_CC_PROTO_JSONRPC_SCHEMA_NS_", package);
+  printer.Print("#ifndef $guard$\n#define $guard$\n", "guard", guard);
+  emit_namespace_open(printer, ns);
+  printer.Print(R"cpp(template <typename T>
+[[nodiscard]] Json::Value json_schema();
+
+)cpp");
+  emit_namespace_close(printer, ns);
+  printer.Print("#endif\n\n");
 }
 
 void emit_schema_header(
@@ -297,14 +316,11 @@ void emit_schema_header(
       "stem",
       stem);
 
-  emit_namespace_open(printer, ns);
-
   if (file.message_type_count() > 0) {
-    printer.Print(R"cpp(template <typename T>
-[[nodiscard]] Json::Value json_schema();
-
-)cpp");
+    emit_schema_primary_template(printer, file.package(), ns);
   }
+
+  emit_namespace_open(printer, ns);
 
   for (int i = 0; i < file.message_type_count(); ++i) {
     printer.Print(

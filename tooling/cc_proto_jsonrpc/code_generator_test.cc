@@ -167,6 +167,8 @@ TEST_F(CodeGeneratorTest, GeneratesSchemaHeaderAndSourceWithComments) {
   const std::string& header =
       _context.files().at("services/proto/demo.schema.pb.h");
   EXPECT_THAT(header, HasSubstr("#include \"services/proto/demo.pb.h\""));
+  EXPECT_THAT(
+      header, HasSubstr("HOWLING_CC_PROTO_JSONRPC_SCHEMA_NS_howling_demo"));
   EXPECT_THAT(header, HasSubstr("namespace howling::demo {"));
   EXPECT_THAT(header, HasSubstr("json_schema<PingRequest>()"));
   EXPECT_THAT(header, HasSubstr("} // namespace howling::demo"));
