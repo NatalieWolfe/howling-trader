@@ -343,7 +343,7 @@ void fetch_candles(
 ## Function Decomposition
 Keep functions and methods focused and concise. When a function grows long or
 handles multiple distinct stages or branches, decompose each logical sub-task
-into a smaller, well-named helper function (private member or anonymous
+into a smaller, well-named function (private member or anonymous
 namespace helper).
 
 ## Bazel Target Visibility
