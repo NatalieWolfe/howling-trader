@@ -184,8 +184,11 @@ private:
   pipe_events _drain_pipe() const {
     pipe_events events;
     std::array<unsigned char, 64> buffer{};
-    while (true) {
-      const ssize_t count = ::read(_read_fd, buffer.data(), buffer.size());
+    ssize_t count = 0;
+    // Loop until the non-blocking read exhausts the pipe (EAGAIN / EWOULDBLOCK)
+    // or hits EOF / an unrecoverable error.
+    do {
+      count = ::read(_read_fd, buffer.data(), buffer.size());
       if (count > 0) {
         for (ssize_t i = 0; i < count; ++i) {
           switch (buffer[i]) {
@@ -201,17 +204,14 @@ private:
               break;
           }
         }
-        continue;
-      }
-      if (count == 0) {
+      } else if (count == 0) {
+        events.stop = true;
+        break;
+      } else if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
         events.stop = true;
         break;
       }
-      if (errno == EINTR) continue;
-      if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-      events.stop = true;
-      break;
-    }
+    } while (count > 0 || errno == EINTR);
     return events;
   }
 
