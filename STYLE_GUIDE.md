@@ -346,6 +346,12 @@ void fetch_candles(
     std::function<void(const candle&)> callback);
 ```
 
+## Function Decomposition
+Keep functions and methods focused and concise. When a function grows long or
+handles multiple distinct stages or branches, decompose each logical sub-task
+into a smaller, well-named function (private member or anonymous
+namespace helper).
+
 ## Bazel Target Visibility
 Only add visibility rules to Bazel targets as needed. When adding a new target
 that does not yet have any dependents, do not include a visibility rule. Only
