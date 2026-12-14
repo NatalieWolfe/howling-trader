@@ -10,6 +10,7 @@
 #include "google/protobuf/compiler/parser.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
+#include "google/protobuf/duration.pb.h"
 #include "google/protobuf/io/tokenizer.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/timestamp.pb.h"
@@ -61,37 +62,47 @@ protected:
     return _pool.BuildFile(file_proto);
   }
 
-  void register_timestamp_proto() {
+  void register_well_known_protos() {
     google::protobuf::FileDescriptorProto timestamp_proto;
     google::protobuf::Timestamp::descriptor()->file()->CopyTo(&timestamp_proto);
     ASSERT_NE(_pool.BuildFile(timestamp_proto), nullptr);
+
+    google::protobuf::FileDescriptorProto duration_proto;
+    google::protobuf::Duration::descriptor()->file()->CopyTo(&duration_proto);
+    ASSERT_NE(_pool.BuildFile(duration_proto), nullptr);
   }
 
   google::protobuf::DescriptorPool _pool;
 };
 
-TEST_F(SchemaBuilderTest, BuildsScalarsCommentsRequiredAndTimestamp) {
-  register_timestamp_proto();
+TEST_F(SchemaBuilderTest, BuildsScalarsCommentsRequiredTimestampAndDuration) {
+  register_well_known_protos();
   const google::protobuf::FileDescriptor* file =
-      parse_proto("request.proto", R"proto(
+      parse_proto("demo/request.proto", R"proto(
         syntax = "proto3";
         package demo;
+        import "google/protobuf/duration.proto";
         import "google/protobuf/timestamp.proto";
 
-        // Request to run a demo job.
+        // Request to run a demo job
+        // across wrapped lines.
+        //
+        // Extra details omitted from brief description.
         message RunRequest {
           // Required. Name of the job.
           string job_name = 1;
           // Optional. Retry budget for the job.
           optional int32 max_retries = 2;
-          // Required. Start timestamp.
+          // Start timestamp. Required.
           google.protobuf.Timestamp start_at = 3;
-          // Optional. Large identifier.
-          int64 request_id = 4;
-          // Optional. Feature flags.
-          map<string, bool> flags = 5;
-          // Optional. Threshold list.
-          repeated double thresholds = 6;
+          // Maximum execution duration. Optional.
+          google.protobuf.Duration timeout = 4;
+          // Large identifier.
+          int64 request_id = 5;
+          // Feature flags.
+          map<string, bool> flags = 6;
+          // Threshold list.
+          repeated double thresholds = 7;
         }
       )proto");
   ASSERT_NE(file, nullptr);
@@ -101,7 +112,10 @@ TEST_F(SchemaBuilderTest, BuildsScalarsCommentsRequiredAndTimestamp) {
 
   EXPECT_EQ(schema["type"].asString(), "object");
   EXPECT_FALSE(schema["additionalProperties"].asBool());
-  EXPECT_EQ(schema["description"].asString(), "Request to run a demo job.");
+  EXPECT_EQ(schema["$comment"].asString(), "Source proto: demo/request.proto");
+  EXPECT_EQ(
+      schema["description"].asString(),
+      "Request to run a demo job across wrapped lines.");
   EXPECT_EQ(
       json_array_to_set(schema["required"]),
       (std::set<std::string>{"jobName", "startAt"}));
@@ -109,11 +123,24 @@ TEST_F(SchemaBuilderTest, BuildsScalarsCommentsRequiredAndTimestamp) {
   EXPECT_EQ(schema["properties"]["jobName"]["type"].asString(), "string");
   EXPECT_EQ(
       schema["properties"]["jobName"]["description"].asString(),
-      "Required. Name of the job.");
+      "Name of the job.");
   EXPECT_EQ(schema["properties"]["maxRetries"]["type"].asString(), "integer");
-  EXPECT_FALSE(schema.isMember("oneOf"));
+  EXPECT_EQ(
+      schema["properties"]["maxRetries"]["description"].asString(),
+      "Retry budget for the job.");
+  EXPECT_FALSE(schema.isMember("allOf"));
   EXPECT_EQ(schema["properties"]["startAt"]["type"].asString(), "string");
   EXPECT_EQ(schema["properties"]["startAt"]["format"].asString(), "date-time");
+  EXPECT_EQ(
+      schema["properties"]["startAt"]["description"].asString(),
+      "Start timestamp.");
+  EXPECT_EQ(schema["properties"]["timeout"]["type"].asString(), "string");
+  EXPECT_EQ(
+      schema["properties"]["timeout"]["pattern"].asString(),
+      R"(^-?[0-9]+(\.[0-9]{1,9})?s$)");
+  EXPECT_EQ(
+      schema["properties"]["timeout"]["description"].asString(),
+      "Maximum execution duration.");
   EXPECT_EQ(
       json_array_to_set(schema["properties"]["requestId"]["type"]),
       (std::set<std::string>{"string", "integer"}));
@@ -169,6 +196,7 @@ TEST_F(SchemaBuilderTest, ExcludesUnspecifiedZeroEnumAndHandlesPureOneof) {
       (std::set<std::string>{"AAPL", "NVDA"}));
 
   const Json::Value& strategy = schema["properties"]["strategy"];
+  EXPECT_EQ(strategy["title"].asString(), "kind");
   EXPECT_EQ(strategy["minProperties"].asInt(), 1);
   EXPECT_EQ(strategy["maxProperties"].asInt(), 1);
   EXPECT_EQ(
@@ -214,6 +242,7 @@ TEST_F(SchemaBuilderTest, EmitsDefsAndRefsForRecursiveMessages) {
       schema["properties"]["root"]["$ref"].asString(), "#/$defs/demo.Expr");
   ASSERT_TRUE(schema["$defs"].isMember("demo.Expr"));
   const Json::Value& expr_def = schema["$defs"]["demo.Expr"];
+  EXPECT_EQ(expr_def["title"].asString(), "node");
   EXPECT_EQ(expr_def["minProperties"].asInt(), 1);
   EXPECT_EQ(expr_def["maxProperties"].asInt(), 1);
   EXPECT_EQ(
@@ -222,7 +251,7 @@ TEST_F(SchemaBuilderTest, EmitsDefsAndRefsForRecursiveMessages) {
       "#/$defs/demo.Expr");
 }
 
-TEST_F(SchemaBuilderTest, HandlesMixedOneofMessage) {
+TEST_F(SchemaBuilderTest, HandlesMixedOneofMessageWithTitleAndLinearBranches) {
   const google::protobuf::FileDescriptor* file =
       parse_proto("mixed.proto", R"proto(
         syntax = "proto3";
@@ -231,6 +260,7 @@ TEST_F(SchemaBuilderTest, HandlesMixedOneofMessage) {
         message Query {
           // Required. Query label.
           string label = 1;
+          // Optional pagination filter.
           oneof filter {
             int32 limit = 2;
             string cursor = 3;
@@ -243,8 +273,18 @@ TEST_F(SchemaBuilderTest, HandlesMixedOneofMessage) {
       build_message_schema(*file->FindMessageTypeByName("Query"));
 
   EXPECT_FALSE(schema.isMember("minProperties"));
-  ASSERT_TRUE(schema["oneOf"].isArray());
-  EXPECT_EQ(schema["oneOf"].size(), 3U);
+  ASSERT_TRUE(schema["allOf"].isArray());
+  ASSERT_EQ(schema["allOf"].size(), 1U);
+  const Json::Value& filter_constraint = schema["allOf"][0];
+  EXPECT_EQ(filter_constraint["title"].asString(), "filter");
+  EXPECT_EQ(
+      filter_constraint["description"].asString(),
+      "Optional pagination filter.");
+  ASSERT_TRUE(filter_constraint["oneOf"].isArray());
+  ASSERT_EQ(filter_constraint["oneOf"].size(), 3U);
+  EXPECT_FALSE(filter_constraint["oneOf"][0].isMember("not"));
+  EXPECT_FALSE(filter_constraint["oneOf"][1].isMember("not"));
+  EXPECT_TRUE(filter_constraint["oneOf"][2].isMember("not"));
 }
 
 } // namespace
