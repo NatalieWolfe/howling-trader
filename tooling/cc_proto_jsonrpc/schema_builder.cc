@@ -1,5 +1,6 @@
 #include "tooling/cc_proto_jsonrpc/schema_builder.h"
 
+#include <format>
 #include <map>
 #include <set>
 #include <string>
@@ -154,7 +155,7 @@ private:
     if (_active_messages.contains(full_name) || _defs.contains(full_name)) {
       _recursive_messages.insert(full_name);
       Json::Value ref(Json::objectValue);
-      ref["$ref"] = "#/$defs/" + full_name;
+      ref["$ref"] = std::format("#/$defs/{}", full_name);
       return ref;
     }
 
@@ -215,7 +216,7 @@ private:
       _defs[full_name] = schema;
       if (!is_root) {
         Json::Value ref(Json::objectValue);
-        ref["$ref"] = "#/$defs/" + full_name;
+        ref["$ref"] = std::format("#/$defs/{}", full_name);
         return ref;
       }
     }

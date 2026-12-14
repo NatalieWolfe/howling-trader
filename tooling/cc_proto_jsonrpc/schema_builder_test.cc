@@ -1,5 +1,6 @@
 #include "tooling/cc_proto_jsonrpc/schema_builder.h"
 
+#include <format>
 #include <set>
 #include <string>
 #include <string_view>
@@ -25,9 +26,7 @@ public:
       int line,
       google::protobuf::io::ColumnNumber column,
       absl::string_view message) override {
-    _errors.push_back(
-        std::to_string(line) + ":" + std::to_string(column) + ": " +
-        std::string(message));
+    _errors.push_back(std::format("{}:{}: {}", line, column, message));
   }
 
   [[nodiscard]] const std::vector<std::string>& errors() const {
