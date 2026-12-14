@@ -11,15 +11,24 @@ service SimulationService {
   rpc Simulate(SimulateRequest) returns (SimulateResponse) {};
 }
 
+// Request to run a historical trading simulation.
 message SimulateRequest {
+  // Required. Stock symbol to simulate.
   stock.Symbol symbol = 1;
+  // Required. Analyzer strategy configuration.
   howling.Analyzer analyzer = 2;
+  // Required. Inclusive simulation start timestamp in RFC 3339 format.
   google.protobuf.Timestamp start_at = 3;
+  // Required. Inclusive simulation end timestamp in RFC 3339 format.
   google.protobuf.Timestamp end_at = 4;
+  // Required. Starting simulation cash balance (must be positive).
   double initial_balance = 5;
 }
 
+// Result of a historical trading simulation.
 message SimulateResponse {
+  // Executed trades during the simulation window.
   repeated howling.trading.TradeRecord trades = 1;
+  // Final cash balance at the end of the simulation.
   double final_balance = 2;
 }

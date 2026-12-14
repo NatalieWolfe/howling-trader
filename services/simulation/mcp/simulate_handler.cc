@@ -6,6 +6,8 @@
 
 #include "services/mcp/tool_handler.h"
 #include "services/proto/simulation_service.grpc.pb.h"
+#include "services/proto/simulation_service.pb.h"
+#include "services/proto/simulation_service.schema.pb.h"
 #include "json/value.h"
 
 namespace howling::simulation_mcp {
@@ -29,7 +31,7 @@ std::string_view simulate_handler::description() const {
 }
 
 Json::Value simulate_handler::input_schema() const {
-  throw std::logic_error("simulate_handler::input_schema() is not implemented");
+  return json_schema<SimulateRequest>();
 }
 
 mcp::tool_annotations simulate_handler::annotations() const {
