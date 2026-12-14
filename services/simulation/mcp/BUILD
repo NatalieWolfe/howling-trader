@@ -16,6 +16,7 @@ cc_library(
     name = "service",
     srcs = ["service.cc"],
     hdrs = ["service.h"],
+    visibility = ["//services/simulation:__subpackages__"],
     deps = [
         ":simulate_handler",
         "//services/mcp:dispatcher",
