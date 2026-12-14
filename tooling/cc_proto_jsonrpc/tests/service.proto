@@ -5,6 +5,10 @@ package howling.jsonrpc_test;
 import "google/protobuf/timestamp.proto";
 import "tooling/cc_proto_jsonrpc/tests/common.proto";
 
+service EvaluationService {
+  rpc Evaluate(EvaluateRequest) returns (EvaluateResponse) {};
+}
+
 // Request to evaluate a filter expression on a ticker.
 message EvaluateRequest {
   // Required. Target ticker symbol.
