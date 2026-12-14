@@ -78,6 +78,9 @@ TEST(CcProtoJsonRpcTest, GeneratesSelfContainedSchemasWithCommentsAndRefs) {
   EXPECT_EQ(req_schema["type"].asString(), "object");
   EXPECT_FALSE(req_schema["additionalProperties"].asBool());
   EXPECT_EQ(
+      req_schema["$comment"].asString(),
+      "Source proto: tooling/cc_proto_jsonrpc/tests/service.proto");
+  EXPECT_EQ(
       req_schema["description"].asString(),
       "Request to evaluate a filter expression on a ticker.");
   EXPECT_EQ(
@@ -103,7 +106,7 @@ TEST(CcProtoJsonRpcTest, GeneratesSelfContainedSchemasWithCommentsAndRefs) {
       expr_def["properties"]["threshold"]["properties"]["minValue"]
               ["description"]
                   .asString(),
-      "Required. Minimum numeric threshold.");
+      "Minimum numeric threshold.");
 
   const Json::Value standalone_expr_schema = json_schema<FilterExpr>();
   EXPECT_EQ(standalone_expr_schema["minProperties"].asInt(), 1);
