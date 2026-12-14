@@ -1,5 +1,10 @@
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
+exports_files(
+    ["defs.bzl"],
+    visibility = ["//visibility:public"],
+)
+
 cc_library(
     name = "code_generator",
     srcs = ["code_generator.cc"],
