@@ -9,5 +9,8 @@ else
   cd "${SCRIPT_DIR}"
 fi
 
-# Recreate the executor container with the newly loaded image.
+export BAO_UID="${BAO_UID:-$(id -u)}"
+export BAO_GID="${BAO_GID:-$(id -g)}"
+
+# Recreate the container with the newly loaded image.
 exec docker compose -f docker-compose.yml restart "$@"

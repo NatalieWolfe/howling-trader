@@ -1,0 +1,18 @@
+[Unit]
+Description=Howling Trader core service stack
+After=network-online.target
+Wants=network-online.target
+OnFailure=howling-alert@%n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300
+WorkingDirectory=%h/work/howling-trader/infrastructure
+Environment=BAO_UID=%U
+Environment=BAO_GID=%G
+ExecStart=/usr/bin/docker compose -f docker-compose.yml up -d --wait --remove-orphans
+ExecStop=/usr/bin/docker compose -f docker-compose.yml down
+
+[Install]
+WantedBy=default.target
