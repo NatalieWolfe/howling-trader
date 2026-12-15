@@ -10,6 +10,7 @@
 
 #include "absl/flags/declare.h"
 #include "absl/flags/flag.h"
+#include "absl/flags/reflection.h"
 #include "absl/time/time.h"
 #include "api/schwab/oauth.h"
 #include "boost/asio.hpp"
@@ -22,11 +23,15 @@
 #include "services/mock_database.h"
 #include "services/mock_token_refresher.h"
 #include "services/oauth/mock_auth_service.h"
+#include "services/oauth/telegram_server_fake.h"
+#include "strings/json.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 ABSL_DECLARE_FLAG(absl::Duration, schwab_auth_timeout);
 ABSL_DECLARE_FLAG(absl::Duration, auth_token_pump_period);
+ABSL_DECLARE_FLAG(std::string, telegram_bot_token);
+ABSL_DECLARE_FLAG(std::string, telegram_chat_id);
 
 namespace howling {
 namespace {
@@ -115,6 +120,8 @@ protected:
   void SetUp() {
     absl::SetFlag(&FLAGS_auth_token_pump_period, absl::Seconds(1));
   }
+
+  absl::FlagSaver _flag_saver;
 };
 
 using SchwabOauthCallbackTest = OauthHttpServiceTest;
@@ -124,6 +131,75 @@ using SchwabStatusTest = OauthHttpServiceTest;
 // MARK: GET /schwab/oauth-callback
 
 TEST_F(SchwabOauthCallbackTest, ReturnsOkAndStoresToken) {
+  oauth::telegram_server_fake telegram_server;
+  telegram_server.start();
+  test_server server;
+  test_client client{server.port};
+
+  EXPECT_CALL(*server.exchanger, exchange("test_code"))
+      .WillOnce(Return(
+          schwab::oauth_tokens{
+              .access_token = "access",
+              .refresh_token = "refresh",
+              .expires_in = 3600}));
+
+  std::promise<system_clock::time_point> save_promise;
+  std::future<system_clock::time_point> save_future = save_promise.get_future();
+  EXPECT_CALL(server.db, save_refresh_token("schwab", "refresh", _))
+      .WillOnce([&](std::string_view,
+                    std::string_view,
+                    system_clock::time_point expires_at) {
+        save_promise.set_value(expires_at);
+        std::promise<void> p;
+        p.set_value();
+        return p.get_future();
+      });
+
+  const system_clock::time_point before = system_clock::now();
+  http::request<http::string_body> req{
+      http::verb::get, "/schwab/oauth-callback?code=test_code&state=state", 11};
+  req.set(http::field::host, "127.0.0.1");
+  req.set(http::field::user_agent, "test-client");
+
+  http::write(client.stream, req);
+
+  beast::flat_buffer buffer;
+  http::response<http::string_body> res;
+  http::read(client.stream, buffer, res);
+  const system_clock::time_point after = system_clock::now();
+
+  EXPECT_EQ(res.result(), http::status::ok);
+  EXPECT_TRUE(
+      res.body().find("Authentication successful") != std::string::npos);
+
+  ASSERT_EQ(
+      save_future.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+  const system_clock::time_point saved_expiry = save_future.get();
+  EXPECT_GE(
+      saved_expiry, before + std::chrono::days(7) - std::chrono::seconds(1));
+  EXPECT_LE(
+      saved_expiry, after + std::chrono::days(7) + std::chrono::seconds(1));
+
+  ASSERT_TRUE(
+      telegram_server.wait_for_request_count(1, std::chrono::seconds(1)));
+  EXPECT_EQ(
+      telegram_server.last_request_target(),
+      "/bot" + std::string{oauth::telegram_server_fake::BOT_TOKEN} +
+          "/sendMessage");
+  const Json::Value notification_body =
+      to_json(telegram_server.last_request_body());
+  EXPECT_EQ(
+      notification_body["chat_id"].asString(),
+      oauth::telegram_server_fake::CHAT_ID);
+  EXPECT_NE(
+      notification_body["text"].asString().find("Schwab OAuth completed"),
+      std::string::npos);
+}
+
+TEST_F(SchwabOauthCallbackTest, ReturnsOkWhenTelegramNotificationFails) {
+  oauth::telegram_server_fake telegram_server;
+  telegram_server.set_send_message_error_count(1, 500, "telegram down");
+  telegram_server.start();
   test_server server;
   test_client client{server.port};
 
@@ -136,18 +212,18 @@ TEST_F(SchwabOauthCallbackTest, ReturnsOkAndStoresToken) {
 
   std::promise<void> save_promise;
   std::future<void> save_future = save_promise.get_future();
-  EXPECT_CALL(server.db, save_refresh_token("schwab", "refresh"))
-      .WillOnce([&](std::string_view, std::string_view) {
-        save_promise.set_value();
-        std::promise<void> p;
-        p.set_value();
-        return p.get_future();
-      });
+  EXPECT_CALL(server.db, save_refresh_token("schwab", "refresh", _))
+      .WillOnce(
+          [&](std::string_view, std::string_view, system_clock::time_point) {
+            save_promise.set_value();
+            std::promise<void> p;
+            p.set_value();
+            return p.get_future();
+          });
 
   http::request<http::string_body> req{
       http::verb::get, "/schwab/oauth-callback?code=test_code&state=state", 11};
   req.set(http::field::host, "127.0.0.1");
-  req.set(http::field::user_agent, "test-client");
 
   http::write(client.stream, req);
 
@@ -158,10 +234,44 @@ TEST_F(SchwabOauthCallbackTest, ReturnsOkAndStoresToken) {
   EXPECT_EQ(res.result(), http::status::ok);
   EXPECT_TRUE(
       res.body().find("Authentication successful") != std::string::npos);
-
-  // Wait for the async DB call to complete.
   EXPECT_EQ(
       save_future.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+}
+
+TEST_F(SchwabOauthCallbackTest, ReturnsOkWhenTelegramFlagsUnset) {
+  absl::SetFlag(&FLAGS_telegram_bot_token, "");
+  absl::SetFlag(&FLAGS_telegram_chat_id, "");
+  test_server server;
+  test_client client{server.port};
+
+  EXPECT_CALL(*server.exchanger, exchange("test_code"))
+      .WillOnce(Return(
+          schwab::oauth_tokens{
+              .access_token = "access",
+              .refresh_token = "refresh",
+              .expires_in = 3600}));
+
+  EXPECT_CALL(server.db, save_refresh_token("schwab", "refresh", _))
+      .WillOnce(
+          [](std::string_view, std::string_view, system_clock::time_point) {
+            std::promise<void> p;
+            p.set_value();
+            return p.get_future();
+          });
+
+  http::request<http::string_body> req{
+      http::verb::get, "/schwab/oauth-callback?code=test_code&state=state", 11};
+  req.set(http::field::host, "127.0.0.1");
+
+  http::write(client.stream, req);
+
+  beast::flat_buffer buffer;
+  http::response<http::string_body> res;
+  http::read(client.stream, buffer, res);
+
+  EXPECT_EQ(res.result(), http::status::ok);
+  EXPECT_TRUE(
+      res.body().find("Authentication successful") != std::string::npos);
 }
 
 TEST_F(SchwabOauthCallbackTest, MissingStateReturnsBadRequest) {

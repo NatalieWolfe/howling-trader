@@ -2,6 +2,36 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//infrastructure:containers.bzl", "package_binary")
 
 cc_library(
+    name = "auth_checker",
+    srcs = ["auth_checker.cc"],
+    hdrs = ["auth_checker.h"],
+    deps = [
+        ":errors",
+        ":notification",
+        "//api/schwab:oauth",
+        "//services:authenticate",
+        "//services:database",
+        "//services/db/schema:auth_token",
+        "@abseil-cpp//absl/log",
+    ],
+)
+
+cc_test(
+    name = "auth_checker_test",
+    size = "small",
+    srcs = ["auth_checker_test.cc"],
+    deps = [
+        ":auth_checker",
+        ":errors",
+        "//api/schwab:oauth",
+        "//services:mock_database",
+        "//services:mock_token_refresher",
+        "//services/db/schema:auth_token",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "auth_client",
     srcs = ["auth_client.cc"],
     hdrs = ["auth_client.h"],
@@ -45,18 +75,24 @@ cc_binary(
     name = "auth_refresh",
     srcs = ["auth_refresh.cc"],
     deps = [
-        ":auth_client",
+        ":auth_checker",
+        ":notification",
         "//api/schwab:configuration",
+        "//api/schwab:connect",
+        "//api/schwab:oauth",
         "//environment:init",
+        "//net:connect",
         "//services:authenticate",
         "//services:database",
         "//services/db:register",
         "//services/registry",
+        "//services:security",
         "//services/security:register",
         "//time:conversion",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/time",
+        "@jsoncpp",
     ],
 )
 
@@ -82,6 +118,7 @@ cc_library(
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/strings",
+        "@grpc//:grpc++",
     ],
 )
 
@@ -190,6 +227,7 @@ cc_library(
     srcs = ["oauth_http_service.cc"],
     hdrs = ["oauth_http_service.h"],
     deps = [
+        ":notification",
         ":oauth_exchanger",
         ":oauth_exchanger_impl",
         "//api:schwab",
@@ -212,12 +250,18 @@ cc_test(
         ":mock_auth_service",
         ":mock_oauth_exchanger",
         ":oauth_http_service",
+        ":telegram_server_fake",
         "//services:authenticate",
         "//services:authenticate_test_utils",
         "//services:mock_database",
         "//services:mock_security",
         "//services:mock_token_refresher",
+        "//strings:json",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/flags:reflection",
+        "@abseil-cpp//absl/time",
         "@googletest//:gtest_main",
+        "@jsoncpp",
     ],
 )
 
