@@ -1,9 +1,14 @@
 #pragma once
 
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 
+#include "boost/beast/http/message_fwd.hpp"
+#include "boost/beast/http/string_body_fwd.hpp"
 #include "services/security.h"
 #include "services/security/certificate_bundle.h"
 #include "json/value.h"
@@ -13,25 +18,31 @@ namespace howling::security {
 /**
  * @brief Client for interacting with the OpenBao API.
  *
- * This client provides methods for interacting with the OpenBao Proxy sidecar,
- * retrieving secrets from the KV-v2 engine, and performing
- * encryption/decryption operations using the Transit engine.
+ * Supports static token authentication (`--bao_token`), AppRole authentication
+ * with background token renewal (`--bao_role_id_file` and
+ * `--bao_secret_id_file`), or unauthenticated requests when neither is set.
+ * This class is internally synchronized for concurrent callers.
  */
 class bao_client : public howling::security_client {
 public:
   bao_client();
-  ~bao_client();
+  ~bao_client() override;
+
+  bao_client(const bao_client&) = delete;
+  bao_client& operator=(const bao_client&) = delete;
 
   /**
-   * @brief Blocks until the OpenBao proxy is ready to handle requests.
+   * @brief Blocks until OpenBao is ready and authenticated (if configured).
    *
-   * This method probes the OpenBao health endpoint and retries with exponential
-   * backoff until the proxy is unsealed and ready or the timeout is reached.
+   * Probes `/v1/sys/health` with exponential backoff until ready, then performs
+   * AppRole login if configured (failing fast on HTTP 400/403 bad credentials)
+   * and starts the background token renewal thread when applicable.
    *
    * @param timeout The maximum amount of time to wait.
    *
-   * @throws std::runtime_error if the timeout is reached before the proxy is
-   * ready.
+   * @throws std::invalid_argument if only one of `--bao_role_id_file` or
+   * `--bao_secret_id_file` is set.
+   * @throws std::runtime_error if the timeout is reached or login fails.
    */
   void wait_for_ready(std::chrono::milliseconds timeout) override;
 
@@ -69,10 +80,60 @@ public:
   [[nodiscard]] std::string
   decrypt(std::string_view key_name, std::string_view ciphertext) override;
 
+  /**
+   * @brief Issues a TLS certificate from the PKI engine.
+   *
+   * @param role        The PKI role name.
+   * @param common_name The certificate common name.
+   * @return The issued certificate bundle.
+   *
+   * @throws std::runtime_error on failure.
+   */
   [[nodiscard]] certificate_bundle create_certificate(
       std::string_view role, std::string_view common_name) override;
 
+  /**
+   * @brief Retrieves the root CA certificate in PEM format.
+   *
+   * @return The PEM-encoded CA certificate.
+   *
+   * @throws std::runtime_error on failure.
+   */
   [[nodiscard]] std::string get_ca_certificate() override;
+
+private:
+  struct _login_result {
+    std::string token;
+    int lease_duration_seconds = 0;
+    bool renewable = false;
+  };
+
+  bool _use_approle() const;
+  std::string _current_token() const;
+  void _ensure_token();
+  std::string _reauthenticate(std::string_view failed_token);
+  void _login_approle_locked();
+  void _login_approle_with_retry(std::chrono::milliseconds timeout);
+  void _apply_login_result(const _login_result& result);
+  void _renewal_loop();
+  boost::beast::http::response<boost::beast::http::string_body>
+  _get_with_approle_retry(std::string_view target, bool use_approle);
+  boost::beast::http::response<boost::beast::http::string_body>
+  _post_with_approle_retry(
+      std::string_view target, const Json::Value& body, bool use_approle);
+
+  static _login_result
+  _parse_auth_response(std::string_view response_body, bool require_token);
+
+  std::mutex _auth_mutex;
+  mutable std::mutex _token_mutex;
+  std::condition_variable _stop_cv;
+  bool _stop_requested = false;
+  std::string _token;
+  int _lease_duration_seconds = 0;
+  bool _renewable = false;
+  std::chrono::steady_clock::time_point _token_expires_at;
+  std::jthread _renewal_thread;
 };
 
 } // namespace howling::security

@@ -14,6 +14,7 @@ cc_library(
         "//net:url",
         "//services:security",
         "//strings:json",
+        "//strings:trim",
         "//time:conversion",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
@@ -33,6 +34,7 @@ cc_test(
         ":bao_client",
         ":bao_server_fake",
         ":certificate_bundle",
+        "//files",
         "//functional:retry",
         "//strings:json",
         "@abseil-cpp//absl/flags:flag",
@@ -51,10 +53,12 @@ cc_library(
     deps = [
         ":bao_client",
         "//net:test_tls_cert",
+        "//strings:json",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/strings",
         "@boost.asio",
         "@boost.beast",
+        "@jsoncpp",
     ],
 )
 
