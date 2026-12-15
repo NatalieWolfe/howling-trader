@@ -26,9 +26,11 @@
 #include "environment/configuration.h"
 #include "environment/init.h"
 #include "files/files.h"
+#include "howling_tools/market_calendar.h"
 #include "howling_tools/session_shutdown.h"
 #include "services/database.h"
 #include "services/db/register.h"
+#include "services/db/schema/market_hours.h"
 #include "services/market_watch.h"
 #include "services/registry/registry.h"
 #include "services/security/register.h"
@@ -162,9 +164,9 @@ void load_positions(
   }
 }
 
-trading_state load_trading_state(vector<stock::Symbol> symbols) {
+trading_state
+load_trading_state(schwab::api_connection& api, vector<stock::Symbol> symbols) {
   // TODO: Use account.available_funds for initial trading state.
-  schwab::api_connection api;
   Account account = get_account(api);
   trading_state state{
       .available_stocks = std::move(symbols),
@@ -191,19 +193,39 @@ void run() {
   if (symbols.empty()) {
     throw std::runtime_error("Must specify at least one stock in --stocks.");
   }
+  if (absl::GetFlag(FLAGS_account).empty()) {
+    throw std::runtime_error("Must specify an account.");
+  }
 
   const cancellation cancel;
-  const system_clock::time_point session_start = system_clock::now();
-  const system_clock::time_point shutdown_deadline =
-      market_shutdown_deadline(session_start);
   if (cancel.is_cancelled()) {
     LOG(INFO) << "Cancellation requested before session start (signal "
               << cancel.received_signal() << "); exiting.";
     return;
   }
-  if (session_start >= shutdown_deadline) {
-    LOG(INFO) << "Current time is already past the 15:45 ET session shutdown "
-                 "deadline; exiting.";
+
+  security::register_security_client();
+  register_database_client();
+  schwab::fetch_schwab_secrets();
+
+  const system_clock::time_point session_start = system_clock::now();
+  const std::string today_et = current_market_date_et(session_start);
+  schwab::api_connection api;
+  const storage::market_hours hours = api.get_equity_market_hours(today_et);
+  database_pool& db_pool = registry::get_service<database_pool>();
+  db_pool.acquire()->save_market_hours(hours).get();
+
+  const std::optional<system_clock::time_point> shutdown_deadline =
+      resolve_shutdown_deadline(hours);
+  if (!shutdown_deadline.has_value()) {
+    LOG(INFO) << "Equity market is closed on " << hours.market_date
+              << "; exiting.";
+    return;
+  }
+  if (system_clock::now() >= *shutdown_deadline) {
+    LOG(INFO) << "Current time is already past the session shutdown deadline ("
+              << to_iso8601(*shutdown_deadline) << ") on " << hours.market_date
+              << "; exiting.";
     return;
   }
 
@@ -211,18 +233,14 @@ void run() {
       symbols.begin(), symbols.end()};
   stock::Symbol followed_stock = symbols.front();
 
-  security::register_security_client();
-  register_database_client();
-  schwab::fetch_schwab_secrets();
-
   std::optional<execution_printer> printer;
   if (!absl::GetFlag(FLAGS_headless)) printer.emplace();
 
-  trading_state state = load_trading_state(std::move(symbols));
+  trading_state state = load_trading_state(api, std::move(symbols));
   metrics m{.name = "Summary", .initial_funds = state.initial_funds};
   executor e{state};
 
-  if (cancel.is_cancelled() || system_clock::now() >= shutdown_deadline) {
+  if (cancel.is_cancelled() || system_clock::now() >= *shutdown_deadline) {
     LOG(INFO) << "Shutdown triggered before starting market watch (signal "
               << cancel.received_signal() << "); exiting.";
     finalize_summary_metrics(m, state);
@@ -231,7 +249,6 @@ void run() {
   }
 
   auto watcher = std::make_unique<market_watch>();
-  database_pool& db_pool = registry::get_service<database_pool>();
 
   std::jthread candle_streamer([&]() {
     auto anal = load_analyzer(absl::GetFlag(FLAGS_analyzer));
@@ -314,10 +331,10 @@ void run() {
   // Wait for the trading state to catch up with wall-clock time while honoring
   // the session shutdown deadline and cancellation signals.
   std::optional<shutdown_reason> reason = wait_for_catch_up(
-      [&state]() { return state.time_now.load(); }, shutdown_deadline, cancel);
+      [&state]() { return state.time_now.load(); }, *shutdown_deadline, cancel);
   if (!reason.has_value()) {
     // Wait until the wall-clock session shutdown deadline or cancellation.
-    reason = wait_for_shutdown(shutdown_deadline, cancel);
+    reason = wait_for_shutdown(*shutdown_deadline, cancel);
   }
 
   if (*reason == shutdown_reason::STOP_REQUESTED) {
