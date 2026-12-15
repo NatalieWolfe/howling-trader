@@ -1,0 +1,12 @@
+[Unit]
+Description=Howling Trader evening Schwab auth refresh check
+After=howling-stack.service
+Wants=howling-stack.service
+OnFailure=howling-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/work/howling-trader/infrastructure
+Environment=BAO_UID=%U
+Environment=BAO_GID=%G
+ExecStart=/usr/bin/docker compose -f docker-compose.yml run --rm auth_refresh

@@ -1,0 +1,10 @@
+[Unit]
+Description=Evening Schwab auth refresh check (Sun-Thu 20:00 PT)
+
+[Timer]
+OnCalendar=Mon..Thu,Sun *-*-* 20:00:00 America/Los_Angeles
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -20,70 +20,33 @@ services:
   bao:
     image: openbao/openbao:latest
     restart: unless-stopped
-    command: server -dev -dev-listen-address=0.0.0.0:8200
-    cap_add:
-      - IPC_LOCK
+    user: "${BAO_UID:-1000}:${BAO_GID:-1000}"
+    command: server -config=/openbao/config/config.hcl
     environment:
-      BAO_DEV_ROOT_TOKEN_ID: root
-      VAULT_DEV_ROOT_TOKEN_ID: root
       BAO_ADDR: http://127.0.0.1:8200
       VAULT_ADDR: http://127.0.0.1:8200
     ports:
       - "8200:8200"
+    volumes:
+      - ./bao/config.hcl:/openbao/config/config.hcl:ro
+      - ./secrets/bao/unseal/static.key:/openbao/unseal/static.key:ro
+      - ./secrets/bao/data:/openbao/file
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8200/v1/sys/health || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  bao_init:
-    image: openbao/openbao:latest
-    restart: no
-    depends_on:
-      bao:
-        condition: service_healthy
-    environment:
-      BAO_ADDR: http://bao:8200
-      VAULT_ADDR: http://bao:8200
-      BAO_TOKEN: root
-      VAULT_TOKEN: root
-      # Required secrets (provide via environment or infrastructure/.env; see
-      # infrastructure/.env.example).
-      SCHWAB_API_KEY: "${SCHWAB_API_KEY:-}"
-      SCHWAB_API_SECRET: "${SCHWAB_API_SECRET:-}"
-      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
-      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
-      BAO_BACKUP_KEY: "${BAO_BACKUP_KEY:-}"
-    entrypoint:
-      - /bin/sh
-      - -eu
-      - -c
-      - |
-        : "$${SCHWAB_API_KEY:?SCHWAB_API_KEY is required (set in environment or infrastructure/.env)}"
-        : "$${SCHWAB_API_SECRET:?SCHWAB_API_SECRET is required (set in environment or infrastructure/.env)}"
-        : "$${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required (set in environment or infrastructure/.env)}"
-        : "$${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is required (set in environment or infrastructure/.env)}"
-        bao kv put secret/howling/prod/schwab api_key="$${SCHWAB_API_KEY}" api_secret="$${SCHWAB_API_SECRET}"
-        bao kv put secret/howling/prod/telegram token="$${TELEGRAM_BOT_TOKEN}" chat_id="$${TELEGRAM_CHAT_ID}"
-        bao kv put secret/howling/prod/database username="postgres" password="password"
-        bao kv put secret/howling/admin/database username="postgres" password="password"
-        bao secrets enable transit || true
-        bao write transit/restore/default backup="$${BAO_BACKUP_KEY}" force=true || bao write -f transit/keys/default
-        bao secrets enable pki || true
-        bao secrets tune -max-lease-ttl=87600h pki || true
-        bao write pki/root/generate/internal common_name="howling.local" ttl=87600h || true
-        bao write pki/roles/howling-node-role allow_any_name=true max_ttl="720h" || true
-
   schema_upgrade:
     image: howling-schema-upgrade:latest
-    restart: no
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
       bao:
         condition: service_healthy
-      bao_init:
-        condition: service_completed_successfully
+    volumes:
+      - ./secrets/bao/roles/schema_upgrade:/run/bao:ro
     command:
       - "--database=postgres"
       - "--pg_host=postgres"
@@ -92,14 +55,15 @@ services:
       - "--pg_password=password"
       - "--pg_database=howling"
       - "--bao_address=http://bao:8200"
-      - "--bao_token=root"
+      - "--bao_role_id_file=/run/bao/role_id"
+      - "--bao_secret_id_file=/run/bao/secret_id"
       - "--app_db_user=postgres"
       - "--db_encryption_key_name=default"
       - "--logging_always_flush"
 
   auth_service:
     image: howling-auth-service:latest
-    restart: no
+    restart: unless-stopped
     ports:
       - "8080:8080"
       - "50051:50051"
@@ -112,10 +76,10 @@ services:
         condition: service_healthy
       bao:
         condition: service_healthy
-      bao_init:
-        condition: service_completed_successfully
       schema_upgrade:
         condition: service_completed_successfully
+    volumes:
+      - ./secrets/bao/roles/auth_service:/run/bao:ro
     healthcheck:
       test: ["CMD", "/bin/bash", "-c", "</dev/tcp/127.0.0.1/8080"]
       interval: 5s
@@ -130,7 +94,8 @@ services:
       - "--pg_password=password"
       - "--pg_database=howling"
       - "--bao_address=http://bao:8200"
-      - "--bao_token=root"
+      - "--bao_role_id_file=/run/bao/role_id"
+      - "--bao_secret_id_file=/run/bao/secret_id"
       - "--db_encryption_key_name=default"
       - "--logging_always_flush"
       - "--schwab_oauth_redirect_url=https://den.lupine.farm/schwab/oauth-callback"
@@ -138,7 +103,7 @@ services:
   gateway:
     build:
       context: ./caddy
-    restart: no
+    restart: unless-stopped
     ports:
       - "443:443"
     environment:
@@ -169,20 +134,18 @@ services:
 
   auth_refresh:
     image: howling-auth-refresh:latest
-    restart: no
+    profiles:
+      - auth_refresh
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
       bao:
         condition: service_healthy
-      bao_init:
-        condition: service_completed_successfully
       schema_upgrade:
         condition: service_completed_successfully
-      auth_service:
-        condition: service_healthy
-      gateway:
-        condition: service_healthy
+    volumes:
+      - ./secrets/bao/roles/auth_refresh:/run/bao:ro
     command:
       - "--database=postgres"
       - "--pg_host=postgres"
@@ -191,30 +154,31 @@ services:
       - "--pg_password=password"
       - "--pg_database=howling"
       - "--bao_address=http://bao:8200"
-      - "--bao_token=root"
-      - "--auth_service_address=howling-oauth.howling-app.svc.cluster.local:50051"
+      - "--bao_role_id_file=/run/bao/role_id"
+      - "--bao_secret_id_file=/run/bao/secret_id"
       - "--db_encryption_key_name=default"
+      - "--urgent=${AUTH_REFRESH_URGENT:-false}"
       - "--logging_always_flush"
 
   executor:
     image: howling-execute:latest
     profiles:
       - executor
-    restart: no
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
       bao:
         condition: service_healthy
-      bao_init:
-        condition: service_completed_successfully
-      auth_refresh:
-        condition: service_completed_successfully
       schema_upgrade:
         condition: service_completed_successfully
+    volumes:
+      - ./secrets/bao/roles/executor:/run/bao:ro
     command:
-      - "--stocks=NVDA"
-      - "--account=620"
+      - "--stocks=${TRADER_STOCKS:-NVDA}"
+      - "--analyzer=${TRADER_ANALYZER:-howling}"
+      - "--account=${TRADER_ACCOUNT:-620}"
+      - "--use_real_money=${TRADER_USE_REAL_MONEY:-false}"
       - "--database=postgres"
       - "--pg_host=postgres"
       - "--pg_port=5432"
@@ -222,7 +186,8 @@ services:
       - "--pg_password=password"
       - "--pg_database=howling"
       - "--bao_address=http://bao:8200"
-      - "--bao_token=root"
+      - "--bao_role_id_file=/run/bao/role_id"
+      - "--bao_secret_id_file=/run/bao/secret_id"
       - "--auth_service_address=howling-oauth.howling-app.svc.cluster.local:50051"
       - "--db_encryption_key_name=default"
       - "--logging_always_flush"
@@ -230,7 +195,7 @@ services:
 
   simulation_service:
     image: howling-simulation-service:latest
-    restart: no
+    restart: unless-stopped
     ports:
       - "50052:50051"
     networks:
@@ -242,10 +207,10 @@ services:
         condition: service_healthy
       bao:
         condition: service_healthy
-      bao_init:
-        condition: service_completed_successfully
       schema_upgrade:
         condition: service_completed_successfully
+    volumes:
+      - ./secrets/bao/roles/simulation_service:/run/bao:ro
     healthcheck:
       test: ["CMD", "/bin/bash", "-c", "</dev/tcp/127.0.0.1/50051"]
       interval: 5s
@@ -260,7 +225,8 @@ services:
       - "--pg_password=password"
       - "--pg_database=howling"
       - "--bao_address=http://bao:8200"
-      - "--bao_token=root"
+      - "--bao_role_id_file=/run/bao/role_id"
+      - "--bao_secret_id_file=/run/bao/secret_id"
       - "--db_encryption_key_name=default"
       - "--logging_always_flush"
 

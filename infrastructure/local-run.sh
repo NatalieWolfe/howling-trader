@@ -9,5 +9,8 @@ else
   cd "${SCRIPT_DIR}"
 fi
 
+export BAO_UID="${BAO_UID:-$(id -u)}"
+export BAO_GID="${BAO_GID:-$(id -g)}"
+
 # Execute docker compose run, forwarding any additional command-line arguments.
 exec docker compose -f docker-compose.yml run --rm "$@"

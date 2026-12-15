@@ -8,6 +8,7 @@ package_group(
 
 exports_files([
     "Caddyfile",
+    "bao/config.hcl",
     "caddy/Dockerfile",
     "containers.bzl",
     "docker-compose.yml",
@@ -19,6 +20,21 @@ sh_binary(
     srcs = ["local-up.sh"],
     data = [
         "Caddyfile",
+        "bao/config.hcl",
+        "caddy/Dockerfile",
+        "docker-compose.yml",
+        "//grafana:dashboards",
+        "//grafana:provisioning",
+    ],
+)
+
+sh_binary(
+    name = "compose-deploy",
+    srcs = ["deploy.sh"],
+    data = [
+        "Caddyfile",
+        "bao-bootstrap.sh",
+        "bao/config.hcl",
         "caddy/Dockerfile",
         "docker-compose.yml",
         "//grafana:dashboards",
@@ -31,6 +47,7 @@ sh_binary(
     srcs = ["local-run.sh"],
     data = [
         "Caddyfile",
+        "bao/config.hcl",
         "caddy/Dockerfile",
         "docker-compose.yml",
         "//grafana:dashboards",
@@ -80,7 +97,6 @@ multirun(
     name = "services-up",
     args = [
         "-d",
-        "bao_init",
         "auth_service",
         "gateway",
         "grafana",
@@ -101,6 +117,14 @@ multirun(
     commands = [
         "//services/oauth:auth_refresh_image_load",
         ":compose-run",
+    ],
+)
+
+multirun(
+    name = "deploy",
+    commands = [
+        ":load-images",
+        ":compose-deploy",
     ],
 )
 

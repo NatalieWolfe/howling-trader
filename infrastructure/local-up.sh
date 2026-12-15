@@ -9,8 +9,11 @@ else
   cd "${SCRIPT_DIR}"
 fi
 
+export BAO_UID="${BAO_UID:-$(id -u)}"
+export BAO_GID="${BAO_GID:-$(id -g)}"
+
 # Execute docker compose up, forwarding any additional command-line arguments.
 # Local secrets (SCHWAB_API_KEY, SCHWAB_API_SECRET, TELEGRAM_BOT_TOKEN,
 # TELEGRAM_CHAT_ID, NAMECHEAP_API_KEY, NAMECHEAP_USER) can be provided via
-# environment variables or infrastructure/.env (see infrastructure/.env.example).
+# environment variables or infrastructure/.env (see infrastructure/env.example).
 exec docker compose -f docker-compose.yml up --build --force-recreate "$@"

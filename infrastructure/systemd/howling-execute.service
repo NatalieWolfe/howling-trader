@@ -1,0 +1,13 @@
+[Unit]
+Description=Howling Trader execution session
+After=howling-stack.service
+Wants=howling-stack.service
+OnFailure=howling-alert@%n.service
+
+[Service]
+Type=oneshot
+Restart=no
+WorkingDirectory=%h/work/howling-trader/infrastructure
+Environment=BAO_UID=%U
+Environment=BAO_GID=%G
+ExecStart=/usr/bin/docker compose -f docker-compose.yml run --rm executor
