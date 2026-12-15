@@ -71,7 +71,8 @@ TEST(GetFullSchema, CreatesAllExpectedTables) {
       "market",
       "trades",
       "enum_symbols",
-      "enum_actions"};
+      "enum_actions",
+      "market_hours"};
   std::unordered_set<std::string> missing_tables = expected_tables;
   std::regex table_regex{R"re(CREATE TABLE (\w+))re"};
   for (std::string_view command : get_full_schema()) {
@@ -97,6 +98,84 @@ TEST(GetSchemaUpdate, ReturnsUpdatesForVersion1) {
     }
   }
   EXPECT_TRUE(found_auth_tokens);
+}
+
+TEST(GetSchemaUpdate, ReturnsUpdatesForVersion5) {
+  bool found_market_hours = false;
+  bool found_version_bump = false;
+  for (std::string_view command : get_schema_update(5)) {
+    if (command.contains("CREATE TABLE market_hours")) {
+      found_market_hours = true;
+    }
+    if (command.contains("UPDATE howling_version SET v = 6")) {
+      found_version_bump = true;
+    }
+  }
+  EXPECT_TRUE(found_market_hours);
+  EXPECT_TRUE(found_version_bump);
+}
+
+TEST(GetSchemaUpdate, MigratesFromVersion1ToLatestInSqlite) {
+  sqlite3* db;
+  ASSERT_EQ(sqlite3_open(":memory:", &db), SQLITE_OK);
+
+  const char* v1_sql = R"sql(
+    CREATE TABLE howling_version (
+      v                 INT NOT NULL,
+      updater_id        BIGINT NULL,
+      update_started_at TIMESTAMP NULL,
+      updated_at        TIMESTAMP NOT NULL
+    );
+    CREATE TABLE trades (
+      symbol      INT NOT NULL,
+      executed_at TIMESTAMP NOT NULL,
+      action      INT NOT NULL,
+      price       DOUBLE PRECISION NOT NULL,
+      quantity    BIGINT NOT NULL,
+      confidence  DOUBLE PRECISION NOT NULL,
+      dry_run     BOOLEAN NOT NULL
+    );
+    INSERT INTO howling_version (v, updater_id, update_started_at, updated_at)
+    VALUES (1, NULL, NULL, CURRENT_TIMESTAMP);
+  )sql";
+  char* error_message = nullptr;
+  ASSERT_EQ(
+      sqlite3_exec(db, v1_sql, nullptr, nullptr, &error_message), SQLITE_OK)
+      << (error_message ? error_message : "");
+
+  for (std::string_view command : get_schema_update(1)) {
+    int res = sqlite3_exec(
+        db, std::string{command}.c_str(), nullptr, nullptr, &error_message);
+    if (res != SQLITE_OK) {
+      std::string error = error_message ? error_message : "";
+      sqlite3_free(error_message);
+      sqlite3_close(db);
+      FAIL() << "Failed to execute migration command: " << command << " ("
+             << error << ")";
+    }
+  }
+
+  sqlite3_stmt* stmt;
+  ASSERT_EQ(
+      sqlite3_prepare_v2(
+          db, "SELECT v FROM howling_version", -1, &stmt, nullptr),
+      SQLITE_OK);
+  ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  EXPECT_EQ(sqlite3_column_int(stmt, 0), get_schema_version());
+  sqlite3_finalize(stmt);
+
+  ASSERT_EQ(
+      sqlite3_prepare_v2(
+          db,
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = "
+          "'market_hours'",
+          -1,
+          &stmt,
+          nullptr),
+      SQLITE_OK);
+  EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+  sqlite3_finalize(stmt);
+  sqlite3_close(db);
 }
 
 } // namespace

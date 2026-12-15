@@ -76,6 +76,16 @@ FROM trades t
 LEFT JOIN enum_symbols s ON t.symbol = s.id
 LEFT JOIN enum_actions a ON t.action = a.id;
 
+CREATE TABLE market_hours (
+  market_date   TEXT PRIMARY KEY,
+  is_open       BOOLEAN NOT NULL,
+  regular_open  TIMESTAMP NULL,
+  regular_close TIMESTAMP NULL,
+  pre_open      TIMESTAMP NULL,
+  post_close    TIMESTAMP NULL,
+  updated_at    TIMESTAMP NOT NULL
+);
+
 -- VERSION INSERT
 INSERT INTO howling_version (v, updater_id, update_started_at, updated_at)
-VALUES (5, NULL, NULL, CURRENT_TIMESTAMP);
+VALUES (6, NULL, NULL, CURRENT_TIMESTAMP);

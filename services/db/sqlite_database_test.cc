@@ -47,6 +47,7 @@ protected:
       sqlite3_exec(db, "DELETE FROM market", nullptr, nullptr, nullptr);
       sqlite3_exec(db, "DELETE FROM trades", nullptr, nullptr, nullptr);
       sqlite3_exec(db, "DELETE FROM auth_tokens", nullptr, nullptr, nullptr);
+      sqlite3_exec(db, "DELETE FROM market_hours", nullptr, nullptr, nullptr);
     }
     sqlite3_close_v2(db);
   }
@@ -82,7 +83,12 @@ TEST_F(SqliteDatabaseTest, InitializesEmptyDatabase) {
       SQLITE_OK);
   EXPECT_THAT(
       found_tables,
-      IsSupersetOf({"howling_version", "auth_tokens", "candles", "trades"}));
+      IsSupersetOf(
+          {"howling_version",
+           "auth_tokens",
+           "candles",
+           "trades",
+           "market_hours"}));
   sqlite3_close_v2(raw_db);
 }
 

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <future>
 #include <generator>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 #include "data/candle.pb.h"
@@ -11,6 +13,7 @@
 #include "services/database.h"
 #include "services/db/pg/connection_options.h"
 #include "services/db/schema/auth_token.h"
+#include "services/db/schema/market_hours.h"
 #include "services/security.h"
 
 namespace howling {
@@ -30,6 +33,10 @@ public:
   std::future<void> save_trade(const trading::TradeRecord& trade) override;
   std::future<void> save_refresh_token(
       std::string_view service_name, std::string_view token) override;
+  std::future<void> save_refresh_token(
+      std::string_view service_name,
+      std::string_view token,
+      std::chrono::system_clock::time_point expires_at) override;
 
   std::generator<Candle> read_candles(stock::Symbol symbol) override;
   std::generator<Market> read_market(stock::Symbol symbol) override;
@@ -45,6 +52,11 @@ public:
   get_auth_token(std::string_view service_name) override;
   std::future<void> save_notice_token(
       std::string_view service_name, std::string_view notice_token) override;
+
+  std::future<void>
+  save_market_hours(const storage::market_hours& hours) override;
+  std::future<std::optional<storage::market_hours>>
+  get_market_hours(std::string_view market_date) override;
 
 private:
   struct implementation;
