@@ -49,7 +49,8 @@ void run_server() {
       security,
       cancel,
       {.grpc_address = absl::GetFlag(FLAGS_grpc_address),
-       .http_port = absl::GetFlag(FLAGS_http_port)});
+       .http_port = absl::GetFlag(FLAGS_http_port),
+       .enable_telegram_polling = true});
 }
 
 } // namespace

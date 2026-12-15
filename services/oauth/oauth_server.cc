@@ -7,6 +7,8 @@
 #include <thread>
 #include <utility>
 
+#include "absl/flags/declare.h"
+#include "absl/flags/flag.h"
 #include "absl/log/log.h"
 #include "boost/asio/io_context.hpp"
 #include "grpcpp/grpcpp.h"
@@ -16,9 +18,13 @@
 #include "services/oauth/auth_service.h"
 #include "services/oauth/oauth_exchanger_impl.h"
 #include "services/oauth/oauth_http_service.h"
+#include "services/oauth/telegram_poller.h"
 #include "services/security.h"
 #include "services/security/certificate_bundle.h"
 #include "signaling/cancellation.h"
+
+ABSL_DECLARE_FLAG(std::string, telegram_bot_token);
+ABSL_DECLARE_FLAG(std::string, telegram_chat_id);
 
 namespace howling {
 namespace {
@@ -38,6 +44,16 @@ struct http_thread_guard {
 
   ~http_thread_guard() {
     ioc.stop();
+    if (thread.joinable()) thread.join();
+  }
+};
+
+struct poller_thread_guard {
+  cancellation& cancel;
+  std::jthread thread;
+
+  ~poller_thread_guard() {
+    cancel.cancel();
     if (thread.joinable()) thread.join();
   }
 };
@@ -98,6 +114,20 @@ void run_oauth_server(
   LOG(INFO) << "HTTP Server listening on port " << bound_http_port;
   LOG(INFO) << "gRPC Server listening on " << options.grpc_address << " (port "
             << grpc_port << ")";
+
+  cancellation poller_cancel = cancellation::with_parent(cancel);
+  std::unique_ptr<oauth::telegram_poller> poller;
+  std::unique_ptr<poller_thread_guard> poller_guard;
+  if (options.enable_telegram_polling &&
+      !absl::GetFlag(FLAGS_telegram_bot_token).empty() &&
+      !absl::GetFlag(FLAGS_telegram_chat_id).empty()) {
+    poller = std::make_unique<oauth::telegram_poller>(db);
+    poller_guard = std::make_unique<poller_thread_guard>(
+        poller_cancel, std::jthread([&poller, &poller_cancel]() {
+          LOG(INFO) << "Telegram poller starting...";
+          poller->run(poller_cancel);
+        }));
+  }
 
   if (options.on_ready) options.on_ready(grpc_port, bound_http_port);
 
