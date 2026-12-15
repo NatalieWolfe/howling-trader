@@ -23,6 +23,7 @@
 #include "data/stock.pb.h"
 #include "functional/retry.h"
 #include "net/connect.h"
+#include "services/db/schema/market_hours.h"
 #include "signaling/cancellation.h"
 #include "json/json.h"
 
@@ -52,6 +53,17 @@ public:
   std::vector<Account> get_accounts();
   std::vector<stock::Position>
   get_account_positions(std::string_view account_id);
+
+  /**
+   * @brief Fetches equity market session hours for @p market_date.
+   *
+   * @param market_date Trading date formatted as `YYYY-MM-DD`.
+   *
+   * @throws std::invalid_argument If @p market_date is empty.
+   * @throws std::runtime_error If the API request fails or returns invalid
+   * JSON.
+   */
+  storage::market_hours get_equity_market_hours(std::string_view market_date);
 
   struct order_parameters {
     std::string_view account_id;
@@ -184,5 +196,20 @@ private:
   command_callback_type _data_cb;
   command_callback_type _market_cb;
 };
+
+/**
+ * @brief Parses a Schwab `/marketdata/v1/markets/equity` JSON payload into
+ * `storage::market_hours`.
+ *
+ * @param root Parsed JSON response from the Schwab equity market hours API.
+ * @param market_date Trading date formatted as `YYYY-MM-DD`.
+ *
+ * @throws std::invalid_argument If @p market_date is empty or any timestamp is
+ *   malformed.
+ * @throws std::runtime_error If the JSON payload does not match the expected
+ *   Schwab market hours schema.
+ */
+storage::market_hours parse_equity_market_hours_json(
+    const Json::Value& root, std::string_view market_date);
 
 } // namespace howling::schwab

@@ -29,7 +29,9 @@
 #include "functional/retry.h"
 #include "net/connect.h"
 #include "net/test_tls_cert.h"
+#include "services/db/schema/market_hours.h"
 #include "strings/json.h"
+#include "strings/parse.h"
 #include "gtest/gtest.h"
 #include "json/json.h"
 
@@ -760,6 +762,435 @@ TEST(
   EXPECT_EQ(received_markets[3].ask_lots(), 0);
   EXPECT_DOUBLE_EQ(received_markets[3].last(), 0.0);
   EXPECT_EQ(received_markets[3].last_lots(), 0);
+}
+
+TEST(SchwabMarketHoursTest, ParsesOpenRegularMarketDay) {
+  const Json::Value root = to_json(R"json({
+    "equity": {
+      "EQ": {
+        "date": "2026-03-16",
+        "marketType": "EQUITY",
+        "product": "EQ",
+        "isOpen": true,
+        "sessionHours": {
+          "preMarket": [
+            {
+              "start": "2026-03-16T07:00:00-04:00",
+              "end": "2026-03-16T09:30:00-04:00"
+            }
+          ],
+          "regularMarket": [
+            {
+              "start": "2026-03-16T09:30:00-04:00",
+              "end": "2026-03-16T16:00:00-04:00"
+            }
+          ],
+          "postMarket": [
+            {
+              "start": "2026-03-16T16:00:00-04:00",
+              "end": "2026-03-16T18:00:00-04:00"
+            },
+            {
+              "start": "2026-03-16T18:00:00-04:00",
+              "end": "2026-03-16T20:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+
+  const storage::market_hours hours =
+      parse_equity_market_hours_json(root, "2026-03-16");
+
+  EXPECT_EQ(hours.market_date, "2026-03-16");
+  EXPECT_TRUE(hours.is_open);
+  ASSERT_TRUE(hours.pre_open.has_value());
+  ASSERT_TRUE(hours.regular_open.has_value());
+  ASSERT_TRUE(hours.regular_close.has_value());
+  ASSERT_TRUE(hours.post_close.has_value());
+  EXPECT_EQ(*hours.pre_open, parse_iso8601("2026-03-16T11:00:00Z"));
+  EXPECT_EQ(*hours.regular_open, parse_iso8601("2026-03-16T13:30:00Z"));
+  EXPECT_EQ(*hours.regular_close, parse_iso8601("2026-03-16T20:00:00Z"));
+  EXPECT_EQ(*hours.post_close, parse_iso8601("2026-03-17T00:00:00Z"));
+}
+
+TEST(SchwabMarketHoursTest, FallsBackFromEqToEquityAndFirstMember) {
+  const Json::Value equity_key_root = to_json(R"json({
+    "equity": {
+      "equity": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-16T09:30:00-04:00",
+              "end": "2026-03-16T16:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  const storage::market_hours equity_hours =
+      parse_equity_market_hours_json(equity_key_root, "2026-03-16");
+  EXPECT_TRUE(equity_hours.is_open);
+  ASSERT_TRUE(equity_hours.regular_open.has_value());
+  EXPECT_EQ(*equity_hours.regular_open, parse_iso8601("2026-03-16T13:30:00Z"));
+
+  const Json::Value first_member_root = to_json(R"json({
+    "equity": {
+      "EQUITY": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-16T09:30:00-04:00",
+              "end": "2026-03-16T16:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  const storage::market_hours fallback_hours =
+      parse_equity_market_hours_json(first_member_root, "2026-03-16");
+  EXPECT_TRUE(fallback_hours.is_open);
+  ASSERT_TRUE(fallback_hours.regular_close.has_value());
+  EXPECT_EQ(
+      *fallback_hours.regular_close, parse_iso8601("2026-03-16T20:00:00Z"));
+}
+
+TEST(SchwabMarketHoursTest, ParsesEarlyCloseHalfDay) {
+  const Json::Value root = to_json(R"json({
+    "equity": {
+      "EQ": {
+        "date": "2026-11-27",
+        "isOpen": true,
+        "sessionHours": {
+          "preMarket": [
+            {
+              "start": "2026-11-27T07:00:00-05:00",
+              "end": "2026-11-27T09:30:00-05:00"
+            }
+          ],
+          "regularMarket": [
+            {
+              "start": "2026-11-27T09:30:00-05:00",
+              "end": "2026-11-27T13:00:00-05:00"
+            }
+          ],
+          "postMarket": [
+            {
+              "start": "2026-11-27T13:00:00-05:00",
+              "end": "2026-11-27T17:00:00-05:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+
+  const storage::market_hours hours =
+      parse_equity_market_hours_json(root, "2026-11-27");
+
+  EXPECT_EQ(hours.market_date, "2026-11-27");
+  EXPECT_TRUE(hours.is_open);
+  ASSERT_TRUE(hours.pre_open.has_value());
+  ASSERT_TRUE(hours.regular_open.has_value());
+  ASSERT_TRUE(hours.regular_close.has_value());
+  ASSERT_TRUE(hours.post_close.has_value());
+  EXPECT_EQ(*hours.pre_open, parse_iso8601("2026-11-27T12:00:00Z"));
+  EXPECT_EQ(*hours.regular_open, parse_iso8601("2026-11-27T14:30:00Z"));
+  EXPECT_EQ(*hours.regular_close, parse_iso8601("2026-11-27T18:00:00Z"));
+  EXPECT_EQ(*hours.post_close, parse_iso8601("2026-11-27T22:00:00Z"));
+}
+
+TEST(SchwabMarketHoursTest, ParsesClosedHoliday) {
+  const Json::Value root = to_json(R"json({
+    "equity": {
+      "equity": {
+        "date": "2026-12-25",
+        "marketType": "EQUITY",
+        "product": "equity",
+        "isOpen": false
+      }
+    }
+  })json");
+
+  const storage::market_hours hours =
+      parse_equity_market_hours_json(root, "2026-12-25");
+
+  EXPECT_EQ(hours.market_date, "2026-12-25");
+  EXPECT_FALSE(hours.is_open);
+  EXPECT_FALSE(hours.regular_open.has_value());
+  EXPECT_FALSE(hours.regular_close.has_value());
+  EXPECT_FALSE(hours.pre_open.has_value());
+  EXPECT_FALSE(hours.post_close.has_value());
+}
+
+TEST(SchwabMarketHoursTest, AllowsMissingOrEmptyOptionalPreAndPostMarket) {
+  const Json::Value missing_optional = to_json(R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-16T13:30:00Z",
+              "end": "2026-03-16T20:00:00Z"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  const storage::market_hours hours_missing =
+      parse_equity_market_hours_json(missing_optional, "2026-03-16");
+  EXPECT_TRUE(hours_missing.is_open);
+  EXPECT_TRUE(hours_missing.regular_open.has_value());
+  EXPECT_TRUE(hours_missing.regular_close.has_value());
+  EXPECT_FALSE(hours_missing.pre_open.has_value());
+  EXPECT_FALSE(hours_missing.post_close.has_value());
+
+  const Json::Value empty_optional = to_json(R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "preMarket": [],
+          "regularMarket": [
+            {
+              "start": "2026-03-16T13:30:00Z",
+              "end": "2026-03-16T20:00:00Z"
+            }
+          ],
+          "postMarket": null
+        }
+      }
+    }
+  })json");
+  const storage::market_hours hours_empty =
+      parse_equity_market_hours_json(empty_optional, "2026-03-16");
+  EXPECT_TRUE(hours_empty.is_open);
+  EXPECT_FALSE(hours_empty.pre_open.has_value());
+  EXPECT_FALSE(hours_empty.post_close.has_value());
+}
+
+TEST(SchwabMarketHoursTest, RejectsInvalidAndMalformedJson) {
+  const Json::Value valid_closed = to_json(R"json({
+    "equity": {"EQ": {"isOpen": false}}
+  })json");
+  EXPECT_THROW(
+      parse_equity_market_hours_json(valid_closed, ""), std::invalid_argument);
+
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          Json::Value{Json::arrayValue}, "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(to_json(R"({})"), "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"({"equity": {}})"), "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"({"equity": {"EQ": {"isOpen": "true"}}})"), "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"({"equity": {"EQ": {"isOpen": true}}})"), "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {"regularMarket": []}
+              }
+            }
+          })json"),
+          "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "regularMarket": [{"start": "2026-03-16T13:30:00Z"}]
+                }
+              }
+            }
+          })json"),
+          "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "regularMarket": [
+                    {"start": "not-a-timestamp", "end": "2026-03-16T20:00:00Z"}
+                  ]
+                }
+              }
+            }
+          })json"),
+          "2026-03-16"),
+      std::invalid_argument);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "preMarket": "invalid",
+                  "regularMarket": [
+                    {
+                      "start": "2026-03-16T13:30:00Z",
+                      "end": "2026-03-16T20:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          })json"),
+          "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "regularMarket": [
+                    {
+                      "start": "2026-03-16T13:30:00Z",
+                      "end": "2026-03-16T20:00:00Z"
+                    }
+                  ],
+                  "postMarket": [{"start": "2026-03-16T20:00:00Z"}]
+                }
+              }
+            }
+          })json"),
+          "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"({"equity": null})"), "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"({"equity": {"EQ": null}})"), "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(
+              R"({"equity": {"EQ": {"isOpen": true, "sessionHours": null}}})"),
+          "2026-03-16"),
+      std::runtime_error);
+  EXPECT_THROW(
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {"regularMarket": null}
+              }
+            }
+          })json"),
+          "2026-03-16"),
+      std::runtime_error);
+}
+
+TEST(SchwabMarketHoursTest, ParsesClosedWithNullSessionHoursAndDstBoundaries) {
+  const storage::market_hours closed_null_sessions =
+      parse_equity_market_hours_json(
+          to_json(R"json({
+            "equity": {
+              "EQ": {
+                "date": "2026-03-08",
+                "isOpen": false,
+                "sessionHours": null
+              }
+            }
+          })json"),
+          "2026-03-08");
+  EXPECT_FALSE(closed_null_sessions.is_open);
+  EXPECT_FALSE(closed_null_sessions.regular_open.has_value());
+  EXPECT_FALSE(closed_null_sessions.regular_close.has_value());
+
+  // Friday before spring-forward (2026-03-06, EST -05:00).
+  const storage::market_hours pre_spring = parse_equity_market_hours_json(
+      to_json(R"json({
+        "equity": {
+          "EQ": {
+            "isOpen": true,
+            "sessionHours": {
+              "regularMarket": [
+                {
+                  "start": "2026-03-06T09:30:00-05:00",
+                  "end": "2026-03-06T16:00:00-05:00"
+                }
+              ]
+            }
+          }
+        }
+      })json"),
+      "2026-03-06");
+  EXPECT_EQ(*pre_spring.regular_open, parse_iso8601("2026-03-06T14:30:00Z"));
+  EXPECT_EQ(*pre_spring.regular_close, parse_iso8601("2026-03-06T21:00:00Z"));
+
+  // Monday after spring-forward (2026-03-09, EDT -04:00).
+  const storage::market_hours post_spring = parse_equity_market_hours_json(
+      to_json(R"json({
+        "equity": {
+          "EQ": {
+            "isOpen": true,
+            "sessionHours": {
+              "regularMarket": [
+                {
+                  "start": "2026-03-09T09:30:00-04:00",
+                  "end": "2026-03-09T16:00:00-04:00"
+                }
+              ]
+            }
+          }
+        }
+      })json"),
+      "2026-03-09");
+  EXPECT_EQ(*post_spring.regular_open, parse_iso8601("2026-03-09T13:30:00Z"));
+  EXPECT_EQ(*post_spring.regular_close, parse_iso8601("2026-03-09T20:00:00Z"));
+
+  // Monday after fall-back (2026-11-02, EST -05:00).
+  const storage::market_hours post_fall = parse_equity_market_hours_json(
+      to_json(R"json({
+        "equity": {
+          "EQ": {
+            "isOpen": true,
+            "sessionHours": {
+              "regularMarket": [
+                {
+                  "start": "2026-11-02T09:30:00-05:00",
+                  "end": "2026-11-02T16:00:00-05:00"
+                }
+              ]
+            }
+          }
+        }
+      })json"),
+      "2026-11-02");
+  EXPECT_EQ(*post_fall.regular_open, parse_iso8601("2026-11-02T14:30:00Z"));
+  EXPECT_EQ(*post_fall.regular_close, parse_iso8601("2026-11-02T21:00:00Z"));
 }
 
 } // namespace
