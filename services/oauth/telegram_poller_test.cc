@@ -91,7 +91,7 @@ TEST_F(TelegramPollerTest, HandlesValidRefreshAndSavesNoticeTokenBeforeReply) {
 
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   // Expect: 1st getUpdates -> sendMessage -> 2nd getUpdates (hanging).
@@ -149,7 +149,7 @@ TEST_F(TelegramPollerTest, MatchesBotMentionAndArgsAtTokenBoundary) {
 
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   ASSERT_TRUE(server.wait_for_request_count(3, seconds(5)));
@@ -212,7 +212,7 @@ TEST_F(TelegramPollerTest, RejectsWrongChatIdAndNonRefreshAndAdvancesOffset) {
   // StrictMock<_db> ensures save_notice_token is never called.
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   ASSERT_TRUE(server.wait_for_request_count(2, seconds(5)));
@@ -238,7 +238,7 @@ TEST_F(TelegramPollerTest, CancellationAbortsActiveLongPollPromptly) {
 
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 30, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{30}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   ASSERT_TRUE(server.wait_for_request_count(1, seconds(5)));
@@ -261,7 +261,7 @@ TEST_F(TelegramPollerTest, NeverLogsBotTokenOnError) {
   testing::log_capture log_capture;
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   ASSERT_TRUE(server.wait_for_request_count(2, seconds(5)));
@@ -323,7 +323,7 @@ TEST_F(TelegramPollerTest, MatchesExactBotMentionAndRefreshWithArgs) {
 
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   // 1st getUpdates + 3 sendMessage replies + 2nd getUpdates.
@@ -414,7 +414,7 @@ TEST_F(TelegramPollerTest, MalformedUpdatesAndSendOutageDoNotSpinLoop) {
 
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   // 1st getUpdates -> failed sendMessage -> 2nd getUpdates -> ok sendMessage ->
@@ -477,7 +477,7 @@ TEST_F(
 
   cancellation cancel;
   telegram_poller poller(
-      _db, {.poll_timeout_seconds = 1, .ca_cert_pem = server.ca_cert_pem()});
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
   std::jthread poller_thread([&]() { poller.run(cancel); });
 
   // 1st getUpdates -> 1 sendMessage (for update_id 300) -> 2nd getUpdates.

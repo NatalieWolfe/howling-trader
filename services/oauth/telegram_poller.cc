@@ -150,8 +150,8 @@ void run_with_timeout(
 
 telegram_poller::telegram_poller(database& db, telegram_poller_options options)
     : _db{db}, _options{std::move(options)} {
-  if (_options.poll_timeout_seconds < 0) {
-    throw std::invalid_argument("poll_timeout_seconds must be non-negative.");
+  if (_options.poll_timeout < std::chrono::seconds{0}) {
+    throw std::invalid_argument("poll_timeout must be non-negative.");
   }
 }
 
@@ -239,7 +239,7 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
 
   Json::Value body(Json::objectValue);
   body["offset"] = static_cast<Json::Int64>(_next_offset);
-  body["timeout"] = _options.poll_timeout_seconds;
+  body["timeout"] = static_cast<Json::Int64>(_options.poll_timeout.count());
   Json::Value allowed_updates(Json::arrayValue);
   allowed_updates.append("message");
   body["allowed_updates"] = std::move(allowed_updates);
@@ -272,7 +272,7 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
   beast::flat_buffer buffer;
   http::response<http::string_body> res;
   const std::chrono::seconds read_timeout =
-      std::chrono::seconds(_options.poll_timeout_seconds) + IO_STEP_TIMEOUT;
+      _options.poll_timeout + IO_STEP_TIMEOUT;
   run_with_timeout(
       ioc,
       read_timeout,

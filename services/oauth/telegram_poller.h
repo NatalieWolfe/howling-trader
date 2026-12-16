@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -13,7 +14,7 @@ namespace howling::oauth {
  * @brief Configuration for the Telegram `getUpdates` long-polling loop.
  */
 struct telegram_poller_options {
-  int poll_timeout_seconds = 30;
+  std::chrono::seconds poll_timeout{30};
   // Optional PEM-encoded CA certificate for TLS verification. Uses system
   // default verification paths when empty.
   std::string ca_cert_pem = "";
@@ -35,8 +36,14 @@ public:
   void run(const cancellation& cancel);
 
 private:
+  // Executes a single long-poll `getUpdates` request and dispatches results.
   void _poll_once(const cancellation& cancel);
+
+  // Advances `_next_offset` and handles authorized `/refresh` commands.
   void _process_updates(const Json::Value& updates);
+
+  // Generates a fresh notice token, persists it, and sends the Schwab OAuth URL
+  // to Telegram.
   void _handle_refresh_command();
 
   database& _db;
