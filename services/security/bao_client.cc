@@ -109,7 +109,7 @@ get_or_null(const Json::Value& value, std::string_view key, Args&&... args) {
 // Computes the retry backoff duration after a failed token renewal attempt.
 milliseconds compute_renewal_backoff(seconds lease_duration) {
   return std::clamp(
-      duration_cast<milliseconds>(lease_duration) / 4,
+      duration_cast<milliseconds>(lease_duration) / 8,
       MIN_RENEWAL_BACKOFF,
       MAX_RENEWAL_BACKOFF);
 }
