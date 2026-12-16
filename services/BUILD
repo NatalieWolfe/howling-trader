@@ -12,6 +12,7 @@ cc_library(
         "//net:connect",
         "//services:database",
         "//services/db/schema:auth_token",
+        "//services/db/schema:market_hours",
         "//services/oauth:auth_client",
         "//services/oauth:errors",
         "//services/oauth/proto:auth_service_cc_grpc",
@@ -35,6 +36,7 @@ cc_test(
         ":mock_security",
         ":mock_token_refresher",
         "//services/db/schema:auth_token",
+        "//services/db/schema:market_hours",
         "//services/oauth:errors",
         "//services/oauth:mock_auth_service",
         "//services/oauth/proto:auth_service_cc_grpc",
@@ -67,6 +69,7 @@ cc_library(
         "//data:stock_cc_proto",
         "//data:trade_cc_proto",
         "//services/db/schema:auth_token",
+        "//services/db/schema:market_hours",
     ],
 )
 
@@ -119,6 +122,8 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":database",
+        "//services/db/schema:auth_token",
+        "//services/db/schema:market_hours",
         "@googletest//:gtest",
     ],
 )

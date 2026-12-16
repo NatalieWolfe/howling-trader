@@ -10,6 +10,7 @@
 
 #include "services/database.h"
 #include "services/db/schema/auth_token.h"
+#include "services/db/schema/market_hours.h"
 #include "gmock/gmock.h"
 
 namespace howling {
@@ -45,6 +46,13 @@ public:
       save_refresh_token,
       (std::string_view service_name, std::string_view token),
       (override));
+  MOCK_METHOD(
+      std::future<void>,
+      save_refresh_token,
+      (std::string_view service_name,
+       std::string_view token,
+       std::chrono::system_clock::time_point expires_at),
+      (override));
 
   MOCK_METHOD(
       std::generator<Candle>, read_candles, (stock::Symbol symbol), (override));
@@ -72,6 +80,17 @@ public:
       std::future<void>,
       save_notice_token,
       (std::string_view service_name, std::string_view notice_token),
+      (override));
+
+  MOCK_METHOD(
+      std::future<void>,
+      save_market_hours,
+      (const storage::market_hours& hours),
+      (override));
+  MOCK_METHOD(
+      std::future<std::optional<storage::market_hours>>,
+      get_market_hours,
+      (std::string_view market_date),
       (override));
 };
 

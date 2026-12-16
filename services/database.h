@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <future>
 #include <generator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -13,6 +15,7 @@
 #include "data/stock.pb.h"
 #include "data/trade.pb.h"
 #include "services/db/schema/auth_token.h"
+#include "services/db/schema/market_hours.h"
 #include "services/service_base.h"
 
 namespace howling {
@@ -44,6 +47,15 @@ public:
   virtual std::future<void> save_trade(const trading::TradeRecord& trade) = 0;
   virtual std::future<void>
   save_refresh_token(std::string_view service_name, std::string_view token) = 0;
+  /**
+   * @brief Saves a refresh token along with its expiration timestamp.
+   *
+   * Clears any pending notice token and updates the expiration timestamp.
+   */
+  virtual std::future<void> save_refresh_token(
+      std::string_view service_name,
+      std::string_view token,
+      std::chrono::system_clock::time_point expires_at) = 0;
 
   virtual std::generator<Candle> read_candles(stock::Symbol symbol) = 0;
   virtual std::generator<Market> read_market(stock::Symbol symbol) = 0;
@@ -67,6 +79,18 @@ public:
    */
   virtual std::future<void> save_notice_token(
       std::string_view service_name, std::string_view notice_token) = 0;
+
+  /**
+   * @brief Saves or updates the market session hours for a trading date.
+   */
+  virtual std::future<void>
+  save_market_hours(const storage::market_hours& hours) = 0;
+
+  /**
+   * @brief Retrieves the market session hours saved for the given date.
+   */
+  virtual std::future<std::optional<storage::market_hours>>
+  get_market_hours(std::string_view market_date) = 0;
 };
 
 class database_pool : public service {

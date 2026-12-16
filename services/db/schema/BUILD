@@ -20,6 +20,12 @@ cc_library(
 )
 
 cc_library(
+    name = "market_hours",
+    hdrs = ["market_hours.h"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
     name = "schema",
     srcs = ["schema.cc"],
     hdrs = ["schema.h"],

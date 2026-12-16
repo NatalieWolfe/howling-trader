@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include "google/protobuf/timestamp.pb.h"
 #include "services/database.h"
 #include "services/db/environment.h"
+#include "services/db/schema/market_hours.h"
 #include "services/mock_security.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -44,6 +47,12 @@ protected:
   save_refresh_token(std::string_view service_name, std::string_view token) {
     db().save_refresh_token(service_name, token).get();
   }
+  void save_refresh_token(
+      std::string_view service_name,
+      std::string_view token,
+      std::chrono::system_clock::time_point expires_at) {
+    db().save_refresh_token(service_name, token, expires_at).get();
+  }
 
   std::generator<Candle> read_candles(stock::Symbol symbol) {
     return db().read_candles(symbol);
@@ -62,6 +71,13 @@ protected:
   void save_notice_token(
       std::string_view service_name, std::string_view notice_token) {
     db().save_notice_token(service_name, notice_token).get();
+  }
+  void save_market_hours(const storage::market_hours& hours) {
+    db().save_market_hours(hours).get();
+  }
+  std::optional<storage::market_hours>
+  get_market_hours(std::string_view market_date) {
+    return db().get_market_hours(market_date).get();
   }
 
   mock_security_client _mock_security;
@@ -281,6 +297,321 @@ protected:
                 &Market::bid, testing::DoubleEq(market.bid()))),               \
             testing::VariantWith<Candle>(testing::Property(                    \
                 &Candle::open, testing::DoubleEq(second_candle.open())))));    \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, CanSaveAndReadRefreshTokenWithExpiry) {                \
+    upgrade_schema();                                                          \
+    std::string service = "schwab";                                            \
+    std::string token = "token_with_expiry";                                   \
+    std::string encrypted = "vault:v1:encrypted_with_expiry";                  \
+    std::chrono::system_clock::time_point expires_at =                         \
+        std::chrono::floor<std::chrono::seconds>(                              \
+            std::chrono::system_clock::now() + std::chrono::days(7));          \
+    EXPECT_CALL(_mock_security, encrypt("test_key_name", token))               \
+        .WillOnce(testing::Return(encrypted));                                 \
+    EXPECT_CALL(_mock_security, decrypt("test_key_name", encrypted))           \
+        .WillOnce(testing::Return(token));                                     \
+    save_refresh_token(service, token, expires_at);                            \
+    EXPECT_THAT(                                                               \
+        get_auth_token(service),                                               \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Field(                                                \
+                    "refresh_token",                                           \
+                    &storage::auth_token::refresh_token,                       \
+                    token),                                                    \
+                testing::Field(                                                \
+                    "notice_token",                                            \
+                    &storage::auth_token::notice_token,                        \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "expires_at",                                              \
+                    &storage::auth_token::expires_at,                          \
+                    testing::Optional(expires_at)))));                         \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, TwoArgSaveRefreshTokenPreservesExpiresAt) {            \
+    upgrade_schema();                                                          \
+    std::string service = "schwab";                                            \
+    std::chrono::system_clock::time_point expires_at =                         \
+        std::chrono::floor<std::chrono::seconds>(                              \
+            std::chrono::system_clock::now() + std::chrono::days(7));          \
+    EXPECT_CALL(_mock_security, encrypt("test_key_name", "initial_token"))     \
+        .WillOnce(testing::Return("encrypted_initial"));                       \
+    EXPECT_CALL(_mock_security, encrypt("test_key_name", "rotated_token"))     \
+        .WillOnce(testing::Return("encrypted_rotated"));                       \
+    EXPECT_CALL(_mock_security, decrypt("test_key_name", "encrypted_rotated")) \
+        .WillOnce(testing::Return("rotated_token"));                           \
+    save_refresh_token(service, "initial_token", expires_at);                  \
+    save_refresh_token(service, "rotated_token");                              \
+    EXPECT_THAT(                                                               \
+        get_auth_token(service),                                               \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Field(                                                \
+                    "refresh_token",                                           \
+                    &storage::auth_token::refresh_token,                       \
+                    "rotated_token"),                                          \
+                testing::Field(                                                \
+                    "notice_token",                                            \
+                    &storage::auth_token::notice_token,                        \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "expires_at",                                              \
+                    &storage::auth_token::expires_at,                          \
+                    testing::Optional(expires_at)))));                         \
+  }                                                                            \
+  TEST_F(                                                                      \
+      FIXTURE_CLASS,                                                           \
+      ThreeArgSaveRefreshTokenOverwritesExpiryAndClearsNoticeToken) {          \
+    upgrade_schema();                                                          \
+    std::string service = "schwab";                                            \
+    std::chrono::system_clock::time_point first_expiry =                       \
+        std::chrono::floor<std::chrono::seconds>(                              \
+            std::chrono::system_clock::now() + std::chrono::days(1));          \
+    std::chrono::system_clock::time_point second_expiry =                      \
+        std::chrono::floor<std::chrono::seconds>(                              \
+            std::chrono::system_clock::now() + std::chrono::days(7));          \
+    EXPECT_CALL(_mock_security, encrypt("test_key_name", "first_token"))       \
+        .WillOnce(testing::Return("encrypted_first"));                         \
+    EXPECT_CALL(_mock_security, encrypt("test_key_name", "second_token"))      \
+        .WillOnce(testing::Return("encrypted_second"));                        \
+    EXPECT_CALL(_mock_security, decrypt("test_key_name", "encrypted_second"))  \
+        .WillOnce(testing::Return("second_token"));                            \
+    save_refresh_token(service, "first_token", first_expiry);                  \
+    save_notice_token(service, "abc12345");                                    \
+    save_refresh_token(service, "second_token", second_expiry);                \
+    EXPECT_THAT(                                                               \
+        get_auth_token(service),                                               \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Field(                                                \
+                    "refresh_token",                                           \
+                    &storage::auth_token::refresh_token,                       \
+                    "second_token"),                                           \
+                testing::Field(                                                \
+                    "notice_token",                                            \
+                    &storage::auth_token::notice_token,                        \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "expires_at",                                              \
+                    &storage::auth_token::expires_at,                          \
+                    testing::Optional(second_expiry)))));                      \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, ReadingMissingMarketHoursReturnsEmpty) {               \
+    upgrade_schema();                                                          \
+    EXPECT_EQ(get_market_hours("2026-12-25"), std::nullopt);                   \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, CanSaveAndReadOpenMarketHours) {                       \
+    upgrade_schema();                                                          \
+    std::chrono::system_clock::time_point base_day =                           \
+        std::chrono::sys_days{std::chrono::year{2026} / 4 / 15};               \
+    storage::market_hours hours{                                               \
+        .market_date = "2026-04-15",                                           \
+        .market_opened_at =                                                    \
+            base_day + std::chrono::hours{13} + std::chrono::minutes{30},      \
+        .market_closed_at = base_day + std::chrono::hours{20},                 \
+        .pre_market_opened_at = base_day + std::chrono::hours{8},              \
+        .after_hours_closed_at = base_day + std::chrono::hours{24}};           \
+    save_market_hours(hours);                                                  \
+    EXPECT_THAT(                                                               \
+        get_market_hours("2026-04-15"),                                        \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Field(                                                \
+                    "market_date",                                             \
+                    &storage::market_hours::market_date,                       \
+                    "2026-04-15"),                                             \
+                testing::Property(                                             \
+                    "is_open", &storage::market_hours::is_open, true),         \
+                testing::Field(                                                \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    hours.market_opened_at),                                   \
+                testing::Field(                                                \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    hours.market_closed_at),                                   \
+                testing::Field(                                                \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
+                    hours.pre_market_opened_at),                               \
+                testing::Field(                                                \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
+                    hours.after_hours_closed_at),                              \
+                testing::Field(                                                \
+                    "updated_at",                                              \
+                    &storage::market_hours::updated_at,                        \
+                    testing::Gt(                                               \
+                        std::chrono::system_clock::now() -                     \
+                        std::chrono::seconds(10))))));                         \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, CanSaveAndReadClosedAndEarlyCloseMarketHours) {        \
+    upgrade_schema();                                                          \
+    storage::market_hours closed_day{.market_date = "2026-12-25"};             \
+    save_market_hours(closed_day);                                             \
+    EXPECT_THAT(                                                               \
+        get_market_hours("2026-12-25"),                                        \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Field(                                                \
+                    "market_date",                                             \
+                    &storage::market_hours::market_date,                       \
+                    "2026-12-25"),                                             \
+                testing::Property(                                             \
+                    "is_open", &storage::market_hours::is_open, false),        \
+                testing::Field(                                                \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
+                    std::nullopt))));                                          \
+    std::chrono::system_clock::time_point early_day =                          \
+        std::chrono::sys_days{std::chrono::year{2026} / 11 / 27};              \
+    storage::market_hours early_close{                                         \
+        .market_date = "2026-11-27",                                           \
+        .market_opened_at =                                                    \
+            early_day + std::chrono::hours{14} + std::chrono::minutes{30},     \
+        .market_closed_at = early_day + std::chrono::hours{18}};               \
+    save_market_hours(early_close);                                            \
+    EXPECT_THAT(                                                               \
+        get_market_hours("2026-11-27"),                                        \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Property(                                             \
+                    "is_open", &storage::market_hours::is_open, true),         \
+                testing::Field(                                                \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    early_close.market_opened_at),                             \
+                testing::Field(                                                \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    early_close.market_closed_at),                             \
+                testing::Field(                                                \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
+                    std::nullopt))));                                          \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, SaveMarketHoursUpsertsExistingDate) {                  \
+    upgrade_schema();                                                          \
+    storage::market_hours initial{.market_date = "2026-07-02"};                \
+    save_market_hours(initial);                                                \
+    std::chrono::system_clock::time_point base_day =                           \
+        std::chrono::sys_days{std::chrono::year{2026} / 7 / 2};                \
+    storage::market_hours updated{                                             \
+        .market_date = "2026-07-02",                                           \
+        .market_opened_at =                                                    \
+            base_day + std::chrono::hours{13} + std::chrono::minutes{30},      \
+        .market_closed_at = base_day + std::chrono::hours{20}};                \
+    save_market_hours(updated);                                                \
+    EXPECT_THAT(                                                               \
+        get_market_hours("2026-07-02"),                                        \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Property(                                             \
+                    "is_open", &storage::market_hours::is_open, true),         \
+                testing::Field(                                                \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    updated.market_opened_at),                                 \
+                testing::Field(                                                \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    updated.market_closed_at),                                 \
+                testing::Field(                                                \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "updated_at",                                              \
+                    &storage::market_hours::updated_at,                        \
+                    testing::Gt(                                               \
+                        std::chrono::system_clock::now() -                     \
+                        std::chrono::seconds(10))))));                         \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, SaveMarketHoursUpsertClearsOptionalFieldsWhenClosed) { \
+    upgrade_schema();                                                          \
+    std::chrono::system_clock::time_point base_day =                           \
+        std::chrono::sys_days{std::chrono::year{2026} / 7 / 3};                \
+    storage::market_hours open_day{                                            \
+        .market_date = "2026-07-03",                                           \
+        .market_opened_at =                                                    \
+            base_day + std::chrono::hours{13} + std::chrono::minutes{30},      \
+        .market_closed_at = base_day + std::chrono::hours{20},                 \
+        .pre_market_opened_at = base_day + std::chrono::hours{8},              \
+        .after_hours_closed_at = base_day + std::chrono::hours{24}};           \
+    save_market_hours(open_day);                                               \
+    storage::market_hours closed_day{.market_date = "2026-07-03"};             \
+    save_market_hours(closed_day);                                             \
+    EXPECT_THAT(                                                               \
+        get_market_hours("2026-07-03"),                                        \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Property(                                             \
+                    "is_open", &storage::market_hours::is_open, false),        \
+                testing::Field(                                                \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
+                    std::nullopt),                                             \
+                testing::Field(                                                \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
+                    std::nullopt))));                                          \
+  }                                                                            \
+  TEST_F(FIXTURE_CLASS, SaveNoticeTokenPreservesRefreshTokenAndExpiresAt) {    \
+    upgrade_schema();                                                          \
+    std::string service = "schwab";                                            \
+    std::chrono::system_clock::time_point expires_at =                         \
+        std::chrono::floor<std::chrono::seconds>(                              \
+            std::chrono::system_clock::now() + std::chrono::days(7));          \
+    EXPECT_CALL(_mock_security, encrypt("test_key_name", "refresh_tok"))       \
+        .WillOnce(testing::Return("enc_refresh"));                             \
+    EXPECT_CALL(_mock_security, decrypt("test_key_name", "enc_refresh"))       \
+        .WillOnce(testing::Return("refresh_tok"));                             \
+    save_refresh_token(service, "refresh_tok", expires_at);                    \
+    save_notice_token(service, "notice99");                                    \
+    EXPECT_THAT(                                                               \
+        get_auth_token(service),                                               \
+        testing::Optional(                                                     \
+            testing::AllOf(                                                    \
+                testing::Field(                                                \
+                    "refresh_token",                                           \
+                    &storage::auth_token::refresh_token,                       \
+                    "refresh_tok"),                                            \
+                testing::Field(                                                \
+                    "notice_token",                                            \
+                    &storage::auth_token::notice_token,                        \
+                    testing::Optional(testing::Eq("notice99"))),               \
+                testing::Field(                                                \
+                    "expires_at",                                              \
+                    &storage::auth_token::expires_at,                          \
+                    testing::Optional(expires_at)))));                         \
   }
 
 } // namespace howling

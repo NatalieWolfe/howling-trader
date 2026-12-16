@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <source_location>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -22,6 +23,7 @@
 #include "google/protobuf/util/time_util.h"
 #include "services/db/environment.h"
 #include "services/db/schema/auth_token.h"
+#include "services/db/schema/market_hours.h"
 #include "services/db/schema/schema.h"
 #include "sqlite3.h"
 #include "strings/format.h"
@@ -167,9 +169,22 @@ private:
     check_sqlite_err(sqlite3_bind_double(_statement, index, n), _db);
   }
 
+  void _bind(int index, bool value) {
+    check_sqlite_err(sqlite3_bind_int(_statement, index, value ? 1 : 0), _db);
+  }
+
   void _bind(int index, std::nullptr_t) {
     check_sqlite_err(sqlite3_bind_null(_statement, index), _db);
   }
+
+  void _bind(int index, const char* str) {
+    if (str == nullptr) {
+      throw std::invalid_argument("Cannot bind null C-string pointer.");
+    }
+    _bind(index, std::string_view{str});
+  }
+
+  void _bind(int index, const void*) = delete;
 
   void _bind(int index, std::string_view str) {
     check_sqlite_err(
@@ -180,6 +195,15 @@ private:
 
   void _bind(int index, system_clock::time_point time) {
     _bind(index, to_string(time));
+  }
+
+  template <typename T>
+  void _bind(int index, const std::optional<T>& optional_val) {
+    if (optional_val) {
+      _bind(index, *optional_val);
+    } else {
+      _bind(index, nullptr);
+    }
   }
 
   // MARK: Read
@@ -208,6 +232,14 @@ private:
           "Attempted to read non-float column into a float.");
     }
     d = sqlite3_column_double(_statement, index);
+  }
+
+  void _read_column(int index, bool& value) {
+    if (sqlite3_column_type(_statement, index) != SQLITE_INTEGER) {
+      throw std::runtime_error(
+          "Attempted to read non-integer column into a bool.");
+    }
+    value = sqlite3_column_int(_statement, index) != 0;
   }
 
   void _read_column(int index, std::string_view& str) {
@@ -468,6 +500,31 @@ std::future<void> sqlite_database::save_refresh_token(
   return p.get_future();
 }
 
+std::future<void> sqlite_database::save_refresh_token(
+    std::string_view service_name,
+    std::string_view token,
+    std::chrono::system_clock::time_point expires_at) {
+  std::promise<void> p;
+  try {
+    query q{*_db, query::single_use, R"sql(
+      INSERT INTO auth_tokens (
+        service_name, refresh_token, notice_token, expires_at, updated_at
+      ) VALUES (?1, ?2, NULL, ?3, CURRENT_TIMESTAMP)
+      ON CONFLICT (service_name) DO UPDATE SET
+        refresh_token = EXCLUDED.refresh_token,
+        notice_token = EXCLUDED.notice_token,
+        expires_at = EXCLUDED.expires_at,
+        updated_at = CURRENT_TIMESTAMP)sql"};
+    q.bind_all(
+        service_name,
+        _security.encrypt(absl::GetFlag(FLAGS_db_encryption_key_name), token),
+        expires_at);
+    while (q.step());
+    p.set_value();
+  } catch (...) { p.set_exception(std::current_exception()); }
+  return p.get_future();
+}
+
 std::generator<Candle> sqlite_database::read_candles(stock::Symbol symbol) {
   query q{*_db, query::single_use, R"sql(
     SELECT open, close, high, low, volume, opened_at, duration_us
@@ -683,6 +740,69 @@ std::future<void> sqlite_database::save_notice_token(
     q.bind_all(service_name, notice_token);
     while (q.step());
     p.set_value();
+  } catch (...) { p.set_exception(std::current_exception()); }
+  return p.get_future();
+}
+
+std::future<void>
+sqlite_database::save_market_hours(const storage::market_hours& hours) {
+  std::promise<void> p;
+  try {
+    query q{*_db, query::single_use, R"sql(
+      INSERT INTO market_hours (
+        market_date,
+        market_opened_at,
+        market_closed_at,
+        pre_market_opened_at,
+        after_hours_closed_at,
+        updated_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+      ON CONFLICT (market_date) DO UPDATE SET
+        market_opened_at = EXCLUDED.market_opened_at,
+        market_closed_at = EXCLUDED.market_closed_at,
+        pre_market_opened_at = EXCLUDED.pre_market_opened_at,
+        after_hours_closed_at = EXCLUDED.after_hours_closed_at,
+        updated_at = CURRENT_TIMESTAMP)sql"};
+    q.bind_all(
+        std::string_view{hours.market_date},
+        hours.market_opened_at,
+        hours.market_closed_at,
+        hours.pre_market_opened_at,
+        hours.after_hours_closed_at);
+    while (q.step());
+    p.set_value();
+  } catch (...) { p.set_exception(std::current_exception()); }
+  return p.get_future();
+}
+
+std::future<std::optional<storage::market_hours>>
+sqlite_database::get_market_hours(std::string_view market_date) {
+  std::promise<std::optional<storage::market_hours>> p;
+  try {
+    query q{*_db, query::single_use, R"sql(
+      SELECT
+        market_date,
+        market_opened_at,
+        market_closed_at,
+        pre_market_opened_at,
+        after_hours_closed_at,
+        updated_at
+      FROM market_hours
+      WHERE market_date = ?1)sql"};
+    q.bind_all(market_date);
+    if (!q.step()) {
+      p.set_value(std::nullopt);
+    } else {
+      storage::market_hours row;
+      q.read_all(
+          row.market_date,
+          row.market_opened_at,
+          row.market_closed_at,
+          row.pre_market_opened_at,
+          row.after_hours_closed_at,
+          row.updated_at);
+      p.set_value(std::move(row));
+    }
   } catch (...) { p.set_exception(std::current_exception()); }
   return p.get_future();
 }

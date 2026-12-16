@@ -56,8 +56,8 @@ protected:
         absl::GetFlag(FLAGS_pg_password));
     PGconn* conn = PQconnectdb(conninfo.c_str());
     if (PQstatus(conn) == CONNECTION_OK) {
-      PGresult* res =
-          PQexec(conn, "TRUNCATE candles, market, trades, auth_tokens");
+      PGresult* res = PQexec(
+          conn, "TRUNCATE candles, market, trades, auth_tokens, market_hours");
       PQclear(res);
     }
     PQfinish(conn);
@@ -90,7 +90,12 @@ TEST_F(PostgresDatabaseTest, InitializesEmptyDatabase) {
   }
   EXPECT_THAT(
       found_tables,
-      IsSupersetOf({"howling_version", "auth_tokens", "candles", "trades"}));
+      IsSupersetOf(
+          {"howling_version",
+           "auth_tokens",
+           "candles",
+           "trades",
+           "market_hours"}));
 
   PQclear(res);
   PQfinish(conn);

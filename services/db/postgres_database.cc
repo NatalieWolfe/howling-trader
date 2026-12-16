@@ -23,6 +23,7 @@
 #include "services/db/pg/query.h"
 #include "services/db/pg/types.h"
 #include "services/db/schema/auth_token.h"
+#include "services/db/schema/market_hours.h"
 #include "services/db/schema/schema.h"
 #include "time/conversion.h"
 
@@ -308,6 +309,25 @@ std::future<void> postgres_database::_prepare_queries() {
                 updated_at = EXCLUDED.updated_at)sql"));
 
     _implementation->prepared_queries.emplace(
+        "save_refresh_token_with_expiry",
+        pg::query::
+            prepare<std::string_view, pg::bytes, system_clock::time_point>(
+                *_implementation->conn,
+                R"sql(
+              INSERT INTO auth_tokens (
+                service_name,
+                refresh_token,
+                notice_token,
+                expires_at,
+                updated_at
+              ) VALUES ($1, $2, NULL, $3, CURRENT_TIMESTAMP)
+              ON CONFLICT (service_name) DO UPDATE SET
+                refresh_token = EXCLUDED.refresh_token,
+                notice_token = EXCLUDED.notice_token,
+                expires_at = EXCLUDED.expires_at,
+                updated_at = CURRENT_TIMESTAMP)sql"));
+
+    _implementation->prepared_queries.emplace(
         "get_auth_token",
         pg::query::prepare<std::string_view>(
             *_implementation->conn,
@@ -338,6 +358,46 @@ std::future<void> postgres_database::_prepare_queries() {
                 notice_token = EXCLUDED.notice_token,
                 last_notified_at = EXCLUDED.last_notified_at,
                 updated_at = EXCLUDED.updated_at)sql"));
+
+    _implementation->prepared_queries.emplace(
+        "save_market_hours",
+        pg::query::prepare<
+            std::string_view,
+            std::optional<system_clock::time_point>,
+            std::optional<system_clock::time_point>,
+            std::optional<system_clock::time_point>,
+            std::optional<system_clock::time_point>>(
+            *_implementation->conn,
+            R"sql(
+              INSERT INTO market_hours (
+                market_date,
+                market_opened_at,
+                market_closed_at,
+                pre_market_opened_at,
+                after_hours_closed_at,
+                updated_at
+              ) VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
+              ON CONFLICT (market_date) DO UPDATE SET
+                market_opened_at = EXCLUDED.market_opened_at,
+                market_closed_at = EXCLUDED.market_closed_at,
+                pre_market_opened_at = EXCLUDED.pre_market_opened_at,
+                after_hours_closed_at = EXCLUDED.after_hours_closed_at,
+                updated_at = CURRENT_TIMESTAMP)sql"));
+
+    _implementation->prepared_queries.emplace(
+        "get_market_hours",
+        pg::query::prepare<std::string_view>(
+            *_implementation->conn,
+            R"sql(
+              SELECT
+                market_date,
+                market_opened_at,
+                market_closed_at,
+                pre_market_opened_at,
+                after_hours_closed_at,
+                updated_at
+              FROM market_hours
+              WHERE market_date = $1)sql"));
 
     _implementation->prepared_queries.emplace(
         "candle_and_market_replay",
@@ -438,6 +498,25 @@ std::future<void> postgres_database::save_refresh_token(
         service_name,
         pg::bytes{_implementation->security->encrypt(
             absl::GetFlag(FLAGS_db_encryption_key_name), token)});
+    while (q.step());
+    p.set_value();
+  } catch (...) { p.set_exception(std::current_exception()); }
+  return p.get_future();
+}
+
+std::future<void> postgres_database::save_refresh_token(
+    std::string_view service_name,
+    std::string_view token,
+    std::chrono::system_clock::time_point expires_at) {
+  std::promise<void> p;
+  try {
+    pg::query& q =
+        *_implementation->prepared_queries.at("save_refresh_token_with_expiry");
+    q.bind_all(
+        service_name,
+        pg::bytes{_implementation->security->encrypt(
+            absl::GetFlag(FLAGS_db_encryption_key_name), token)},
+        expires_at);
     while (q.step());
     p.set_value();
   } catch (...) { p.set_exception(std::current_exception()); }
@@ -616,6 +695,46 @@ std::future<void> postgres_database::save_notice_token(
     q.bind_all(service_name, notice_token);
     while (q.step());
     p.set_value();
+  } catch (...) { p.set_exception(std::current_exception()); }
+  return p.get_future();
+}
+
+std::future<void>
+postgres_database::save_market_hours(const storage::market_hours& hours) {
+  std::promise<void> p;
+  try {
+    pg::query& q = *_implementation->prepared_queries.at("save_market_hours");
+    q.bind_all(
+        std::string_view{hours.market_date},
+        hours.market_opened_at,
+        hours.market_closed_at,
+        hours.pre_market_opened_at,
+        hours.after_hours_closed_at);
+    while (q.step());
+    p.set_value();
+  } catch (...) { p.set_exception(std::current_exception()); }
+  return p.get_future();
+}
+
+std::future<std::optional<storage::market_hours>>
+postgres_database::get_market_hours(std::string_view market_date) {
+  std::promise<std::optional<storage::market_hours>> p;
+  try {
+    pg::query& q = *_implementation->prepared_queries.at("get_market_hours");
+    q.bind_all(market_date);
+    if (!q.step()) {
+      p.set_value(std::nullopt);
+    } else {
+      storage::market_hours row;
+      q.read_all(
+          row.market_date,
+          row.market_opened_at,
+          row.market_closed_at,
+          row.pre_market_opened_at,
+          row.after_hours_closed_at,
+          row.updated_at);
+      p.set_value(std::move(row));
+    }
   } catch (...) { p.set_exception(std::current_exception()); }
   return p.get_future();
 }
