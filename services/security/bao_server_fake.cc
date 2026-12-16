@@ -1,5 +1,6 @@
 #include "services/security/bao_server_fake.h"
 
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -30,14 +31,14 @@ namespace ssl = ::boost::asio::ssl;
 http::response<http::string_body> make_auth_response(
     unsigned int version,
     const std::string& token,
-    int lease_duration_seconds,
+    std::chrono::seconds lease_duration,
     bool renewable) {
   http::response<http::string_body> res{http::status::ok, version};
   res.set(http::field::content_type, "application/json");
   Json::Value body(Json::objectValue);
   Json::Value auth(Json::objectValue);
   auth["client_token"] = token;
-  auth["lease_duration"] = lease_duration_seconds;
+  auth["lease_duration"] = static_cast<Json::Int64>(lease_duration.count());
   auth["renewable"] = renewable;
   body["auth"] = auth;
   res.body() = howling::to_string(body);
@@ -128,7 +129,7 @@ http::response<http::string_body> build_response(
     return make_auth_response(
         req.version(),
         state.active_token,
-        state.lease_duration_seconds,
+        state.lease_duration,
         state.renewable);
   }
 
@@ -153,11 +154,11 @@ http::response<http::string_body> build_response(
     }
 
     bool renewable = state.renewable;
-    int lease_duration = state.lease_duration_seconds;
+    std::chrono::seconds lease_duration = state.lease_duration;
     if (state.renew_non_renewable_count > 0) {
       --state.renew_non_renewable_count;
       renewable = false;
-      lease_duration = 0;
+      lease_duration = std::chrono::seconds{0};
     }
     return make_auth_response(
         req.version(), state.active_token, lease_duration, renewable);
@@ -296,9 +297,9 @@ void bao_server_fake::set_approle_credentials(
   _state.expected_secret_id = std::move(secret_id);
 }
 
-void bao_server_fake::set_lease_duration(int seconds) {
+void bao_server_fake::set_lease_duration(std::chrono::seconds duration) {
   std::lock_guard<std::mutex> lock(_state_mutex);
-  _state.lease_duration_seconds = seconds;
+  _state.lease_duration = duration;
 }
 
 void bao_server_fake::set_renewable(bool renewable) {

@@ -184,7 +184,7 @@ TEST(BaoClientAppRoleTest, StaticTokenTakesPrecedenceOverAppRole) {
   absl::SetFlag(&FLAGS_bao_secret_id_file, files.secret_id_path());
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.start();
 
   bao_client client;
@@ -257,7 +257,7 @@ TEST(BaoClientAppRoleTest, LogsInOnWaitForReadyWithTrimmedCredentials) {
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role-id", "my-secret-id");
   server.set_require_valid_token(true);
-  server.set_lease_duration(3600);
+  server.set_lease_duration(seconds{3600});
   server.start();
 
   bao_client client;
@@ -330,7 +330,7 @@ TEST(
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_require_valid_token(true);
   server.start();
 
@@ -355,7 +355,7 @@ TEST(BaoClientAppRoleTest, RenewalReauthenticatesWhenNonRenewable) {
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_renew_non_renewable_count(1);
   server.set_require_valid_token(true);
   server.start();
@@ -379,7 +379,7 @@ TEST(BaoClientAppRoleTest, RenewalReauthenticatesOn403) {
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_renew_forbidden_count(1);
   server.set_require_valid_token(true);
   server.start();
@@ -402,7 +402,7 @@ TEST(BaoClientAppRoleTest, RenewalRetriesTransient5xxError) {
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_renew_error_count(1, 500);
   server.set_require_valid_token(true);
   server.start();
@@ -538,7 +538,7 @@ TEST(BaoClientAppRoleTest, RenewalReauthenticatesWhenLeaseDurationIsZero) {
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_renewable(true);
   server.set_require_valid_token(true);
   server.start();
@@ -548,10 +548,10 @@ TEST(BaoClientAppRoleTest, RenewalReauthenticatesWhenLeaseDurationIsZero) {
   EXPECT_EQ(server.login_count(), 1);
 
   // Subsequent renew-self returns renewable=true with lease_duration=0.
-  server.set_lease_duration(0);
+  server.set_lease_duration(seconds{0});
   ASSERT_TRUE(
       wait_until([&]() { return server.login_count() >= 2; }, seconds{3}));
-  server.set_lease_duration(60);
+  server.set_lease_duration(seconds{60});
   EXPECT_GE(server.renew_count(), 1);
   EXPECT_EQ(client.get_ca_certificate(), "test_ca_cert");
 }
@@ -566,7 +566,7 @@ TEST(
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_renewable(true);
   server.set_require_valid_token(true);
   server.start();
@@ -594,7 +594,7 @@ TEST(
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(1);
+  server.set_lease_duration(seconds{1});
   server.set_require_valid_token(true);
   server.start();
 

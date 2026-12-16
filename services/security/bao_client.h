@@ -3,6 +3,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -104,24 +105,55 @@ public:
 private:
   struct _login_result {
     std::string token;
-    int lease_duration_seconds = 0;
+    std::chrono::seconds lease_duration{0};
     bool renewable = false;
   };
 
+  // Returns true if AppRole authentication flags are configured.
   bool _use_approle() const;
+
+  // Returns the active bearer token from flags or AppRole state.
   std::string _current_token() const;
+
+  // Ensures an AppRole token has been acquired before making API calls.
   void _ensure_token();
+
+  // Re-authenticates via AppRole if the active token still matches
+  // `failed_token`, returning the active token.
   std::string _reauthenticate(std::string_view failed_token);
-  void _login_approle_locked();
+
+  // Logs in via AppRole and updates token state. Callers must hold
+  // `_auth_mutex`.
+  void _login_unsafe();
+
+  // Retries AppRole login with exponential backoff until `timeout` expires.
   void _login_approle_with_retry(std::chrono::milliseconds timeout);
+
+  // Stores a login result and starts the background renewal thread if needed.
   void _apply_login_result(const _login_result& result);
+
+  // Background loop that renews or re-acquires the AppRole token before expiry.
   void _renewal_loop();
+
+  // Performs a single token renewal or re-login attempt, returning an optional
+  // sleep override for retry backoff.
+  std::optional<std::chrono::milliseconds> _renew_or_relogin_once();
+
+  // Re-authenticates via AppRole and returns a retry sleep override when the
+  // new token is not renewable. Callers must hold `_auth_mutex`.
+  std::optional<std::chrono::milliseconds> _relogin_unsafe();
+
+  // Sends a GET request, re-authenticating once on HTTP 403 when using AppRole.
   boost::beast::http::response<boost::beast::http::string_body>
   _get_with_approle_retry(std::string_view target, bool use_approle);
+
+  // Sends a POST request, re-authenticating once on HTTP 403 when using
+  // AppRole.
   boost::beast::http::response<boost::beast::http::string_body>
   _post_with_approle_retry(
       std::string_view target, const Json::Value& body, bool use_approle);
 
+  // Parses the `auth` payload returned by OpenBao login and renew endpoints.
   static _login_result
   _parse_auth_response(std::string_view response_body, bool require_token);
 
@@ -130,7 +162,7 @@ private:
   std::condition_variable _stop_cv;
   bool _stop_requested = false;
   std::string _token;
-  int _lease_duration_seconds = 0;
+  std::chrono::seconds _lease_duration{0};
   bool _renewable = false;
   std::chrono::steady_clock::time_point _token_expires_at;
   std::jthread _renewal_thread;

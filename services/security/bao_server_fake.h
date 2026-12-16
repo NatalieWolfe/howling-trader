@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -39,9 +40,9 @@ public:
   void set_approle_credentials(std::string role_id, std::string secret_id);
 
   /**
-   * @brief Sets the lease duration (in seconds) returned on login and renew.
+   * @brief Sets the lease duration returned on login and renew.
    */
-  void set_lease_duration(int seconds);
+  void set_lease_duration(std::chrono::seconds duration);
 
   /**
    * @brief Sets whether issued tokens are marked renewable.
@@ -108,7 +109,7 @@ private:
     bool has_expected_credentials = false;
     std::string expected_role_id;
     std::string expected_secret_id;
-    int lease_duration_seconds = 3600;
+    std::chrono::seconds lease_duration{3600};
     bool renewable = true;
     int login_error_count = 0;
     int login_error_status = 500;

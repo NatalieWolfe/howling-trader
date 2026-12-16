@@ -80,11 +80,41 @@ using ::std::chrono::milliseconds;
 using ::std::chrono::seconds;
 using ::std::chrono::steady_clock;
 
+constexpr milliseconds MIN_RENEWAL_SLEEP{50};
+constexpr milliseconds MIN_RENEWAL_BACKOFF{50};
+constexpr milliseconds MAX_RENEWAL_BACKOFF{5000};
+constexpr seconds NON_RENEWABLE_RETRY_DELAY{5};
+
 struct approle_credentials {
   std::string role_id;
   std::string secret_id;
 };
 
+// Base case for variadic nested JSON object lookup.
+const Json::Value* get_or_null(const Json::Value& value) {
+  return &value;
+}
+
+// Walks nested JSON object keys, returning nullptr if any key is missing.
+template <typename... Args>
+const Json::Value*
+get_or_null(const Json::Value& value, std::string_view key, Args&&... args) {
+  const Json::Value* next_value = value.isObject()
+      ? value.find(key.data(), key.data() + key.size())
+      : nullptr;
+  return next_value ? get_or_null(*next_value, std::forward<Args>(args)...)
+                    : nullptr;
+}
+
+// Computes the retry backoff duration after a failed token renewal attempt.
+milliseconds compute_renewal_backoff(seconds lease_duration) {
+  return std::clamp(
+      duration_cast<milliseconds>(lease_duration) / 4,
+      MIN_RENEWAL_BACKOFF,
+      MAX_RENEWAL_BACKOFF);
+}
+
+// Parses the configured OpenBao address into a connection URL.
 net::url make_bao_url() {
   urls::url url = urls::parse_uri(absl::GetFlag(FLAGS_bao_address)).value();
   net::url bao_url{.service = url.port(), .host = url.host()};
@@ -94,12 +124,14 @@ net::url make_bao_url() {
   return bao_url;
 }
 
+// Builds HTTP headers including `X-Vault-Token` when a token is provided.
 net::headers_map make_bao_headers(std::string_view token) {
   net::headers_map headers;
-  if (!token.empty()) { headers.emplace("X-Vault-Token", std::string(token)); }
+  if (!token.empty()) headers.emplace("X-Vault-Token", std::string(token));
   return headers;
 }
 
+// Sends an HTTP GET request to OpenBao.
 http::response<http::string_body>
 get_bao(std::string_view target, std::string_view token) {
   net::url bao_url = make_bao_url();
@@ -115,6 +147,7 @@ get_bao(std::string_view target, std::string_view token) {
   });
 }
 
+// Sends an HTTP POST request with a JSON body to OpenBao.
 http::response<http::string_body> post_bao(
     std::string_view target, const Json::Value& body, std::string_view token) {
   net::url bao_url = make_bao_url();
@@ -129,6 +162,7 @@ http::response<http::string_body> post_bao(
   });
 }
 
+// Throws if the OpenBao HTTP response status is not 200 OK.
 void check_response(
     const http::response<http::string_body>& res, std::string_view action) {
   if (res.result() != http::status::ok) {
@@ -141,6 +175,7 @@ void check_response(
   }
 }
 
+// Reads and trims AppRole role_id and secret_id from their configured files.
 approle_credentials read_approle_credentials() {
   const std::string role_id_file = absl::GetFlag(FLAGS_bao_role_id_file);
   const std::string secret_id_file = absl::GetFlag(FLAGS_bao_secret_id_file);
@@ -267,11 +302,7 @@ Json::Value bao_client::get_secret(std::string_view path) {
     }
     check_response(res, "retrieve secret");
     const Json::Value response = to_json(res.body());
-    const Json::Value* outer_data =
-        response.isObject() ? response.find("data") : nullptr;
-    const Json::Value* inner_data = outer_data && outer_data->isObject()
-        ? outer_data->find("data")
-        : nullptr;
+    const Json::Value* inner_data = get_or_null(response, "data", "data");
     if (!inner_data) {
       throw std::runtime_error(
           "OpenBao secret response missing 'data.data' field.");
@@ -291,10 +322,7 @@ bao_client::encrypt(std::string_view key_name, std::string_view plaintext) {
       absl::StrCat("/v1/transit/encrypt/", key_name), body, use_approle);
   check_response(res, "encrypt data");
   const Json::Value response = to_json(res.body());
-  const Json::Value* data =
-      response.isObject() ? response.find("data") : nullptr;
-  const Json::Value* ciphertext =
-      data && data->isObject() ? data->find("ciphertext") : nullptr;
+  const Json::Value* ciphertext = get_or_null(response, "data", "ciphertext");
   if (!ciphertext || !ciphertext->isString()) {
     throw std::runtime_error(
         "OpenBao encrypt response missing 'data.ciphertext' string.");
@@ -314,10 +342,8 @@ bao_client::decrypt(std::string_view key_name, std::string_view ciphertext) {
   check_response(res, "decrypt data");
 
   const Json::Value response = to_json(res.body());
-  const Json::Value* data =
-      response.isObject() ? response.find("data") : nullptr;
   const Json::Value* encoded_plaintext =
-      data && data->isObject() ? data->find("plaintext") : nullptr;
+      get_or_null(response, "data", "plaintext");
   if (!encoded_plaintext || !encoded_plaintext->isString()) {
     throw std::runtime_error(
         "OpenBao decrypt response missing 'data.plaintext' string.");
@@ -340,15 +366,14 @@ certificate_bundle bao_client::create_certificate(
   check_response(res, "create certificate");
 
   const Json::Value response = to_json(res.body());
-  const Json::Value* data_itr =
-      response.isObject() ? response.find("data") : nullptr;
+  const Json::Value* data_itr = get_or_null(response, "data");
   if (!data_itr || !data_itr->isObject()) {
     throw std::runtime_error("No `data` element in response from OpenBao!");
   }
 
-  const Json::Value* cert_itr = data_itr->find("certificate");
-  const Json::Value* private_key_itr = data_itr->find("private_key");
-  const Json::Value* ca_chain_itr = data_itr->find("ca_chain");
+  const Json::Value* cert_itr = get_or_null(*data_itr, "certificate");
+  const Json::Value* private_key_itr = get_or_null(*data_itr, "private_key");
+  const Json::Value* ca_chain_itr = get_or_null(*data_itr, "ca_chain");
   if (!cert_itr || !cert_itr->isString() || !private_key_itr ||
       !private_key_itr->isString() || !ca_chain_itr ||
       !ca_chain_itr->isArray()) {
@@ -408,24 +433,26 @@ void bao_client::_ensure_token() {
   }
   std::lock_guard<std::mutex> auth_lock(_auth_mutex);
   {
+    // Re-check token after locking the auth mutex.
     std::lock_guard<std::mutex> lock(_token_mutex);
     if (!_token.empty()) return;
   }
-  _login_approle_locked();
+  _login_unsafe();
 }
 
 std::string bao_client::_reauthenticate(std::string_view failed_token) {
   std::lock_guard<std::mutex> auth_lock(_auth_mutex);
   {
+    // Re-check in case another thread already refreshed the token.
     std::lock_guard<std::mutex> lock(_token_mutex);
     if (!_token.empty() && _token != failed_token) return _token;
   }
-  _login_approle_locked();
+  _login_unsafe();
   std::lock_guard<std::mutex> lock(_token_mutex);
   return _token;
 }
 
-void bao_client::_login_approle_locked() {
+void bao_client::_login_unsafe() {
   const approle_credentials creds = read_approle_credentials();
   Json::Value body(Json::objectValue);
   body["role_id"] = creds.role_id;
@@ -449,7 +476,11 @@ void bao_client::_login_approle_with_retry(milliseconds timeout) {
       http::response<http::string_body> res;
       try {
         res = post_bao("/v1/auth/approle/login", body, /*token=*/"");
-      } catch (const std::exception& e) { throw retriable_error(e.what()); }
+      } catch (const std::exception& e) {
+        throw retriable_error(e.what());
+      } catch (...) {
+        throw retriable_error("Unknown error during OpenBao AppRole login.");
+      }
 
       if (res.result() == http::status::bad_request ||
           res.result() == http::status::forbidden) {
@@ -476,12 +507,12 @@ void bao_client::_login_approle_with_retry(milliseconds timeout) {
 void bao_client::_apply_login_result(const _login_result& result) {
   std::lock_guard<std::mutex> lock(_token_mutex);
   _token = result.token;
-  _lease_duration_seconds = result.lease_duration_seconds;
+  _lease_duration = result.lease_duration;
   _renewable = result.renewable;
-  _token_expires_at = result.lease_duration_seconds > 0
-      ? steady_clock::now() + seconds{result.lease_duration_seconds}
+  _token_expires_at = result.lease_duration > seconds{0}
+      ? steady_clock::now() + result.lease_duration
       : steady_clock::now();
-  if (_renewable && _lease_duration_seconds > 0 && !_stop_requested &&
+  if (_renewable && _lease_duration > seconds{0} && !_stop_requested &&
       !_renewal_thread.joinable()) {
     _renewal_thread = std::jthread([this]() { _renewal_loop(); });
   }
@@ -496,9 +527,8 @@ void bao_client::_renewal_loop() {
       const milliseconds sleep_duration = next_sleep_override
           ? *next_sleep_override
           : std::max(
-                milliseconds{50},
-                duration_cast<milliseconds>(seconds{_lease_duration_seconds}) *
-                    2 / 3);
+                MIN_RENEWAL_SLEEP,
+                duration_cast<milliseconds>(_lease_duration) * 2 / 3);
       next_sleep_override.reset();
       if (_stop_cv.wait_for(
               lock, sleep_duration, [this]() { return _stop_requested; })) {
@@ -506,76 +536,69 @@ void bao_client::_renewal_loop() {
       }
     }
 
-    std::lock_guard<std::mutex> auth_lock(_auth_mutex);
-    std::string current_token;
-    int lease_duration = 0;
-    bool renewable = false;
-    steady_clock::time_point expires_at;
-    {
-      std::lock_guard<std::mutex> lock(_token_mutex);
-      if (_stop_requested) return;
-      current_token = _token;
-      lease_duration = _lease_duration_seconds;
-      renewable = _renewable;
-      expires_at = _token_expires_at;
-    }
-
-    auto set_backoff = [&]() {
-      next_sleep_override = std::min(
-          milliseconds{5000},
-          std::max(
-              milliseconds{50},
-              duration_cast<milliseconds>(seconds{lease_duration}) / 4));
-    };
-
-    try {
-      if (steady_clock::now() >= expires_at || !renewable ||
-          lease_duration <= 0) {
-        _login_approle_locked();
-        std::lock_guard<std::mutex> lock(_token_mutex);
-        if (!_renewable || _lease_duration_seconds <= 0) {
-          next_sleep_override = seconds{5};
-        }
-        continue;
-      }
-
-      const http::response<http::string_body> res = post_bao(
-          "/v1/auth/token/renew-self", Json::objectValue, current_token);
-      if (res.result() == http::status::ok) {
-        const _login_result renewed =
-            _parse_auth_response(res.body(), /*require_token=*/false);
-        if (!renewed.renewable || renewed.lease_duration_seconds <= 0) {
-          _login_approle_locked();
-          std::lock_guard<std::mutex> lock(_token_mutex);
-          if (!_renewable || _lease_duration_seconds <= 0) {
-            next_sleep_override = seconds{5};
-          }
-        } else {
-          std::lock_guard<std::mutex> lock(_token_mutex);
-          if (!renewed.token.empty()) _token = renewed.token;
-          _lease_duration_seconds = renewed.lease_duration_seconds;
-          _renewable = renewed.renewable;
-          _token_expires_at =
-              steady_clock::now() + seconds{renewed.lease_duration_seconds};
-        }
-      } else if (
-          res.result() == http::status::bad_request ||
-          res.result() == http::status::forbidden) {
-        _login_approle_locked();
-        std::lock_guard<std::mutex> lock(_token_mutex);
-        if (!_renewable || _lease_duration_seconds <= 0) {
-          next_sleep_override = seconds{5};
-        }
-      } else {
-        LOG(WARNING) << "OpenBao token renewal returned status "
-                     << res.result_int() << ": " << res.body();
-        set_backoff();
-      }
-    } catch (const std::exception& e) {
-      LOG(WARNING) << "Error renewing OpenBao token: " << e.what();
-      set_backoff();
-    }
+    next_sleep_override = _renew_or_relogin_once();
   }
+}
+
+std::optional<milliseconds> bao_client::_renew_or_relogin_once() {
+  std::lock_guard<std::mutex> auth_lock(_auth_mutex);
+  std::string current_token;
+  seconds lease_duration{0};
+  bool renewable = false;
+  steady_clock::time_point expires_at;
+  {
+    std::lock_guard<std::mutex> lock(_token_mutex);
+    if (_stop_requested) return std::nullopt;
+    current_token = _token;
+    lease_duration = _lease_duration;
+    renewable = _renewable;
+    expires_at = _token_expires_at;
+  }
+
+  try {
+    if (steady_clock::now() >= expires_at || !renewable ||
+        lease_duration <= seconds{0}) {
+      return _relogin_unsafe();
+    }
+
+    const http::response<http::string_body> res =
+        post_bao("/v1/auth/token/renew-self", Json::objectValue, current_token);
+    if (res.result() == http::status::ok) {
+      const _login_result renewed =
+          _parse_auth_response(res.body(), /*require_token=*/false);
+      if (!renewed.renewable || renewed.lease_duration <= seconds{0}) {
+        return _relogin_unsafe();
+      }
+      std::lock_guard<std::mutex> lock(_token_mutex);
+      if (!renewed.token.empty()) _token = renewed.token;
+      _lease_duration = renewed.lease_duration;
+      _renewable = renewed.renewable;
+      _token_expires_at = steady_clock::now() + renewed.lease_duration;
+      return std::nullopt;
+    }
+    if (res.result() == http::status::bad_request ||
+        res.result() == http::status::forbidden) {
+      return _relogin_unsafe();
+    }
+    LOG(WARNING) << "OpenBao token renewal returned status " << res.result_int()
+                 << ": " << res.body();
+    return compute_renewal_backoff(lease_duration);
+  } catch (const std::exception& e) {
+    LOG(WARNING) << "Error renewing OpenBao token: " << e.what();
+    return compute_renewal_backoff(lease_duration);
+  } catch (...) {
+    LOG(WARNING) << "Unknown error renewing OpenBao token.";
+    return compute_renewal_backoff(lease_duration);
+  }
+}
+
+std::optional<milliseconds> bao_client::_relogin_unsafe() {
+  _login_unsafe();
+  std::lock_guard<std::mutex> lock(_token_mutex);
+  if (!_renewable || _lease_duration <= seconds{0}) {
+    return NON_RENEWABLE_RETRY_DELAY;
+  }
+  return std::nullopt;
 }
 
 http::response<http::string_body>
@@ -603,13 +626,12 @@ http::response<http::string_body> bao_client::_post_with_approle_retry(
 bao_client::_login_result bao_client::_parse_auth_response(
     std::string_view response_body, bool require_token) {
   const Json::Value response = to_json(response_body);
-  const Json::Value* auth =
-      response.isObject() ? response.find("auth") : nullptr;
+  const Json::Value* auth = get_or_null(response, "auth");
   if (!auth || !auth->isObject()) {
     throw std::runtime_error("OpenBao auth response missing 'auth' object.");
   }
   _login_result result;
-  if (const Json::Value* token = auth->find("client_token");
+  if (const Json::Value* token = get_or_null(*auth, "client_token");
       token && !token->isNull()) {
     if (!token->isString()) {
       throw std::runtime_error(
@@ -621,16 +643,16 @@ bao_client::_login_result bao_client::_parse_auth_response(
     throw std::runtime_error(
         "OpenBao AppRole login response missing 'auth.client_token'.");
   }
-  if (const Json::Value* lease = auth->find("lease_duration");
+  if (const Json::Value* lease = get_or_null(*auth, "lease_duration");
       lease && !lease->isNull()) {
     if (lease->isBool() || !lease->isInt() || lease->asInt() < 0) {
       throw std::runtime_error(
           "OpenBao auth response 'auth.lease_duration' must be a non-negative "
           "int.");
     }
-    result.lease_duration_seconds = lease->asInt();
+    result.lease_duration = seconds{lease->asInt()};
   }
-  if (const Json::Value* renewable = auth->find("renewable");
+  if (const Json::Value* renewable = get_or_null(*auth, "renewable");
       renewable && !renewable->isNull()) {
     if (!renewable->isBool()) {
       throw std::runtime_error(
