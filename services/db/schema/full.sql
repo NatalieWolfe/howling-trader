@@ -77,13 +77,12 @@ LEFT JOIN enum_symbols s ON t.symbol = s.id
 LEFT JOIN enum_actions a ON t.action = a.id;
 
 CREATE TABLE market_hours (
-  market_date   TEXT PRIMARY KEY,
-  is_open       BOOLEAN NOT NULL,
-  regular_open  TIMESTAMP NULL,
-  regular_close TIMESTAMP NULL,
-  pre_open      TIMESTAMP NULL,
-  post_close    TIMESTAMP NULL,
-  updated_at    TIMESTAMP NOT NULL
+  market_date           TEXT PRIMARY KEY,
+  market_opened_at      TIMESTAMP NULL,
+  market_closed_at      TIMESTAMP NULL,
+  pre_market_opened_at  TIMESTAMP NULL,
+  after_hours_closed_at TIMESTAMP NULL,
+  updated_at            TIMESTAMP NOT NULL
 );
 
 -- VERSION INSERT

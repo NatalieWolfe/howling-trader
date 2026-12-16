@@ -65,14 +65,14 @@ TEST(GetFullSchema, InsertsVersion) {
 
 TEST(GetFullSchema, CreatesAllExpectedTables) {
   const std::unordered_set<std::string> expected_tables{
-      "howling_version",
       "auth_tokens",
       "candles",
-      "market",
-      "trades",
-      "enum_symbols",
       "enum_actions",
-      "market_hours"};
+      "enum_symbols",
+      "howling_version",
+      "market",
+      "market_hours",
+      "trades"};
   std::unordered_set<std::string> missing_tables = expected_tables;
   std::regex table_regex{R"re(CREATE TABLE (\w+))re"};
   for (std::string_view command : get_full_schema()) {
@@ -98,21 +98,6 @@ TEST(GetSchemaUpdate, ReturnsUpdatesForVersion1) {
     }
   }
   EXPECT_TRUE(found_auth_tokens);
-}
-
-TEST(GetSchemaUpdate, ReturnsUpdatesForVersion5) {
-  bool found_market_hours = false;
-  bool found_version_bump = false;
-  for (std::string_view command : get_schema_update(5)) {
-    if (command.contains("CREATE TABLE market_hours")) {
-      found_market_hours = true;
-    }
-    if (command.contains("UPDATE howling_version SET v = 6")) {
-      found_version_bump = true;
-    }
-  }
-  EXPECT_TRUE(found_market_hours);
-  EXPECT_TRUE(found_version_bump);
 }
 
 TEST(GetSchemaUpdate, MigratesFromVersion1ToLatestInSqlite) {

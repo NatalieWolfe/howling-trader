@@ -406,12 +406,11 @@ protected:
         std::chrono::sys_days{std::chrono::year{2026} / 4 / 15};               \
     storage::market_hours hours{                                               \
         .market_date = "2026-04-15",                                           \
-        .is_open = true,                                                       \
-        .regular_open =                                                        \
+        .market_opened_at =                                                    \
             base_day + std::chrono::hours{13} + std::chrono::minutes{30},      \
-        .regular_close = base_day + std::chrono::hours{20},                    \
-        .pre_open = base_day + std::chrono::hours{8},                          \
-        .post_close = base_day + std::chrono::hours{24}};                      \
+        .market_closed_at = base_day + std::chrono::hours{20},                 \
+        .pre_market_opened_at = base_day + std::chrono::hours{8},              \
+        .after_hours_closed_at = base_day + std::chrono::hours{24}};           \
     save_market_hours(hours);                                                  \
     EXPECT_THAT(                                                               \
         get_market_hours("2026-04-15"),                                        \
@@ -421,24 +420,24 @@ protected:
                     "market_date",                                             \
                     &storage::market_hours::market_date,                       \
                     "2026-04-15"),                                             \
-                testing::Field(                                                \
+                testing::Property(                                             \
                     "is_open", &storage::market_hours::is_open, true),         \
                 testing::Field(                                                \
-                    "regular_open",                                            \
-                    &storage::market_hours::regular_open,                      \
-                    hours.regular_open),                                       \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    hours.market_opened_at),                                   \
                 testing::Field(                                                \
-                    "regular_close",                                           \
-                    &storage::market_hours::regular_close,                     \
-                    hours.regular_close),                                      \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    hours.market_closed_at),                                   \
                 testing::Field(                                                \
-                    "pre_open",                                                \
-                    &storage::market_hours::pre_open,                          \
-                    hours.pre_open),                                           \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
+                    hours.pre_market_opened_at),                               \
                 testing::Field(                                                \
-                    "post_close",                                              \
-                    &storage::market_hours::post_close,                        \
-                    hours.post_close),                                         \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
+                    hours.after_hours_closed_at),                              \
                 testing::Field(                                                \
                     "updated_at",                                              \
                     &storage::market_hours::updated_at,                        \
@@ -448,8 +447,7 @@ protected:
   }                                                                            \
   TEST_F(FIXTURE_CLASS, CanSaveAndReadClosedAndEarlyCloseMarketHours) {        \
     upgrade_schema();                                                          \
-    storage::market_hours closed_day{                                          \
-        .market_date = "2026-12-25", .is_open = false};                        \
+    storage::market_hours closed_day{.market_date = "2026-12-25"};             \
     save_market_hours(closed_day);                                             \
     EXPECT_THAT(                                                               \
         get_market_hours("2026-12-25"),                                        \
@@ -459,91 +457,88 @@ protected:
                     "market_date",                                             \
                     &storage::market_hours::market_date,                       \
                     "2026-12-25"),                                             \
-                testing::Field(                                                \
+                testing::Property(                                             \
                     "is_open", &storage::market_hours::is_open, false),        \
                 testing::Field(                                                \
-                    "regular_open",                                            \
-                    &storage::market_hours::regular_open,                      \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "regular_close",                                           \
-                    &storage::market_hours::regular_close,                     \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "pre_open",                                                \
-                    &storage::market_hours::pre_open,                          \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "post_close",                                              \
-                    &storage::market_hours::post_close,                        \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
                     std::nullopt))));                                          \
     std::chrono::system_clock::time_point early_day =                          \
         std::chrono::sys_days{std::chrono::year{2026} / 11 / 27};              \
     storage::market_hours early_close{                                         \
         .market_date = "2026-11-27",                                           \
-        .is_open = true,                                                       \
-        .regular_open =                                                        \
+        .market_opened_at =                                                    \
             early_day + std::chrono::hours{14} + std::chrono::minutes{30},     \
-        .regular_close = early_day + std::chrono::hours{18}};                  \
+        .market_closed_at = early_day + std::chrono::hours{18}};               \
     save_market_hours(early_close);                                            \
     EXPECT_THAT(                                                               \
         get_market_hours("2026-11-27"),                                        \
         testing::Optional(                                                     \
             testing::AllOf(                                                    \
-                testing::Field(                                                \
+                testing::Property(                                             \
                     "is_open", &storage::market_hours::is_open, true),         \
                 testing::Field(                                                \
-                    "regular_open",                                            \
-                    &storage::market_hours::regular_open,                      \
-                    early_close.regular_open),                                 \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    early_close.market_opened_at),                             \
                 testing::Field(                                                \
-                    "regular_close",                                           \
-                    &storage::market_hours::regular_close,                     \
-                    early_close.regular_close),                                \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    early_close.market_closed_at),                             \
                 testing::Field(                                                \
-                    "pre_open",                                                \
-                    &storage::market_hours::pre_open,                          \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "post_close",                                              \
-                    &storage::market_hours::post_close,                        \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
                     std::nullopt))));                                          \
   }                                                                            \
   TEST_F(FIXTURE_CLASS, SaveMarketHoursUpsertsExistingDate) {                  \
     upgrade_schema();                                                          \
-    storage::market_hours initial{                                             \
-        .market_date = "2026-07-02", .is_open = false};                        \
+    storage::market_hours initial{.market_date = "2026-07-02"};                \
     save_market_hours(initial);                                                \
     std::chrono::system_clock::time_point base_day =                           \
         std::chrono::sys_days{std::chrono::year{2026} / 7 / 2};                \
     storage::market_hours updated{                                             \
         .market_date = "2026-07-02",                                           \
-        .is_open = true,                                                       \
-        .regular_open =                                                        \
+        .market_opened_at =                                                    \
             base_day + std::chrono::hours{13} + std::chrono::minutes{30},      \
-        .regular_close = base_day + std::chrono::hours{20}};                   \
+        .market_closed_at = base_day + std::chrono::hours{20}};                \
     save_market_hours(updated);                                                \
     EXPECT_THAT(                                                               \
         get_market_hours("2026-07-02"),                                        \
         testing::Optional(                                                     \
             testing::AllOf(                                                    \
-                testing::Field(                                                \
+                testing::Property(                                             \
                     "is_open", &storage::market_hours::is_open, true),         \
                 testing::Field(                                                \
-                    "regular_open",                                            \
-                    &storage::market_hours::regular_open,                      \
-                    updated.regular_open),                                     \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
+                    updated.market_opened_at),                                 \
                 testing::Field(                                                \
-                    "regular_close",                                           \
-                    &storage::market_hours::regular_close,                     \
-                    updated.regular_close),                                    \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
+                    updated.market_closed_at),                                 \
                 testing::Field(                                                \
-                    "pre_open",                                                \
-                    &storage::market_hours::pre_open,                          \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "post_close",                                              \
-                    &storage::market_hours::post_close,                        \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
                     std::nullopt),                                             \
                 testing::Field(                                                \
                     "updated_at",                                              \
@@ -558,37 +553,35 @@ protected:
         std::chrono::sys_days{std::chrono::year{2026} / 7 / 3};                \
     storage::market_hours open_day{                                            \
         .market_date = "2026-07-03",                                           \
-        .is_open = true,                                                       \
-        .regular_open =                                                        \
+        .market_opened_at =                                                    \
             base_day + std::chrono::hours{13} + std::chrono::minutes{30},      \
-        .regular_close = base_day + std::chrono::hours{20},                    \
-        .pre_open = base_day + std::chrono::hours{8},                          \
-        .post_close = base_day + std::chrono::hours{24}};                      \
+        .market_closed_at = base_day + std::chrono::hours{20},                 \
+        .pre_market_opened_at = base_day + std::chrono::hours{8},              \
+        .after_hours_closed_at = base_day + std::chrono::hours{24}};           \
     save_market_hours(open_day);                                               \
-    storage::market_hours closed_day{                                          \
-        .market_date = "2026-07-03", .is_open = false};                        \
+    storage::market_hours closed_day{.market_date = "2026-07-03"};             \
     save_market_hours(closed_day);                                             \
     EXPECT_THAT(                                                               \
         get_market_hours("2026-07-03"),                                        \
         testing::Optional(                                                     \
             testing::AllOf(                                                    \
-                testing::Field(                                                \
+                testing::Property(                                             \
                     "is_open", &storage::market_hours::is_open, false),        \
                 testing::Field(                                                \
-                    "regular_open",                                            \
-                    &storage::market_hours::regular_open,                      \
+                    "market_opened_at",                                        \
+                    &storage::market_hours::market_opened_at,                  \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "regular_close",                                           \
-                    &storage::market_hours::regular_close,                     \
+                    "market_closed_at",                                        \
+                    &storage::market_hours::market_closed_at,                  \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "pre_open",                                                \
-                    &storage::market_hours::pre_open,                          \
+                    "pre_market_opened_at",                                    \
+                    &storage::market_hours::pre_market_opened_at,              \
                     std::nullopt),                                             \
                 testing::Field(                                                \
-                    "post_close",                                              \
-                    &storage::market_hours::post_close,                        \
+                    "after_hours_closed_at",                                   \
+                    &storage::market_hours::after_hours_closed_at,             \
                     std::nullopt))));                                          \
   }                                                                            \
   TEST_F(FIXTURE_CLASS, SaveNoticeTokenPreservesRefreshTokenAndExpiresAt) {    \

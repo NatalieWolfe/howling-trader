@@ -363,7 +363,6 @@ std::future<void> postgres_database::_prepare_queries() {
         "save_market_hours",
         pg::query::prepare<
             std::string_view,
-            bool,
             std::optional<system_clock::time_point>,
             std::optional<system_clock::time_point>,
             std::optional<system_clock::time_point>,
@@ -372,19 +371,17 @@ std::future<void> postgres_database::_prepare_queries() {
             R"sql(
               INSERT INTO market_hours (
                 market_date,
-                is_open,
-                regular_open,
-                regular_close,
-                pre_open,
-                post_close,
+                market_opened_at,
+                market_closed_at,
+                pre_market_opened_at,
+                after_hours_closed_at,
                 updated_at
-              ) VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+              ) VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
               ON CONFLICT (market_date) DO UPDATE SET
-                is_open = EXCLUDED.is_open,
-                regular_open = EXCLUDED.regular_open,
-                regular_close = EXCLUDED.regular_close,
-                pre_open = EXCLUDED.pre_open,
-                post_close = EXCLUDED.post_close,
+                market_opened_at = EXCLUDED.market_opened_at,
+                market_closed_at = EXCLUDED.market_closed_at,
+                pre_market_opened_at = EXCLUDED.pre_market_opened_at,
+                after_hours_closed_at = EXCLUDED.after_hours_closed_at,
                 updated_at = CURRENT_TIMESTAMP)sql"));
 
     _implementation->prepared_queries.emplace(
@@ -394,11 +391,10 @@ std::future<void> postgres_database::_prepare_queries() {
             R"sql(
               SELECT
                 market_date,
-                is_open,
-                regular_open,
-                regular_close,
-                pre_open,
-                post_close,
+                market_opened_at,
+                market_closed_at,
+                pre_market_opened_at,
+                after_hours_closed_at,
                 updated_at
               FROM market_hours
               WHERE market_date = $1)sql"));
@@ -710,11 +706,10 @@ postgres_database::save_market_hours(const storage::market_hours& hours) {
     pg::query& q = *_implementation->prepared_queries.at("save_market_hours");
     q.bind_all(
         std::string_view{hours.market_date},
-        hours.is_open,
-        hours.regular_open,
-        hours.regular_close,
-        hours.pre_open,
-        hours.post_close);
+        hours.market_opened_at,
+        hours.market_closed_at,
+        hours.pre_market_opened_at,
+        hours.after_hours_closed_at);
     while (q.step());
     p.set_value();
   } catch (...) { p.set_exception(std::current_exception()); }
@@ -733,11 +728,10 @@ postgres_database::get_market_hours(std::string_view market_date) {
       storage::market_hours row;
       q.read_all(
           row.market_date,
-          row.is_open,
-          row.regular_open,
-          row.regular_close,
-          row.pre_open,
-          row.post_close,
+          row.market_opened_at,
+          row.market_closed_at,
+          row.pre_market_opened_at,
+          row.after_hours_closed_at,
           row.updated_at);
       p.set_value(std::move(row));
     }
