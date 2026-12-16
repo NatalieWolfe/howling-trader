@@ -440,9 +440,8 @@ storage::market_hours parse_equity_market_hours_json(
 
   storage::market_hours hours{
       .market_date = std::string{market_date},
-      .is_open = is_open->asBool(),
   };
-  if (!hours.is_open) return hours;
+  if (!is_open->asBool()) return hours;
 
   const Json::Value* session_hours = entry->find("sessionHours");
   check_json(session_hours && session_hours->isObject());
@@ -457,8 +456,8 @@ storage::market_hours parse_equity_market_hours_json(
   const Json::Value* regular_end = regular.find("end");
   check_json(regular_start && regular_start->isString());
   check_json(regular_end && regular_end->isString());
-  hours.regular_open = parse_iso8601(regular_start->asString());
-  hours.regular_close = parse_iso8601(regular_end->asString());
+  hours.market_opened_at = parse_iso8601(regular_start->asString());
+  hours.market_closed_at = parse_iso8601(regular_end->asString());
 
   if (const Json::Value* pre_market = session_hours->find("preMarket");
       pre_market != nullptr && !pre_market->isNull()) {
@@ -468,7 +467,7 @@ storage::market_hours parse_equity_market_hours_json(
       check_json(pre.isObject());
       const Json::Value* pre_start = pre.find("start");
       check_json(pre_start && pre_start->isString());
-      hours.pre_open = parse_iso8601(pre_start->asString());
+      hours.pre_market_opened_at = parse_iso8601(pre_start->asString());
     }
   }
 
@@ -480,7 +479,7 @@ storage::market_hours parse_equity_market_hours_json(
       check_json(post.isObject());
       const Json::Value* post_end = post.find("end");
       check_json(post_end && post_end->isString());
-      hours.post_close = parse_iso8601(post_end->asString());
+      hours.after_hours_closed_at = parse_iso8601(post_end->asString());
     }
   }
 
