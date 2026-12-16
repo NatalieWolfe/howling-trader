@@ -27,15 +27,15 @@ std::string current_market_date_et(std::chrono::system_clock::time_point now) {
 
 std::optional<std::chrono::system_clock::time_point>
 resolve_shutdown_deadline(const storage::market_hours& hours) {
-  if (!hours.is_open) return std::nullopt;
-  if (!hours.regular_close.has_value()) {
+  if (!hours.is_open()) return std::nullopt;
+  if (!hours.market_closed_at.has_value()) {
     throw std::runtime_error(
         std::format(
-            "Market hours for {} indicate market is open, but regular_close "
+            "Market hours for {} indicate market is open, but market_closed_at "
             "is missing.",
             hours.market_date));
   }
-  return *hours.regular_close - SHUTDOWN_LEAD_TIME;
+  return *hours.market_closed_at - SHUTDOWN_LEAD_TIME;
 }
 
 } // namespace howling

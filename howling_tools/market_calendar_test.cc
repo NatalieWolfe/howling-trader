@@ -76,9 +76,8 @@ TEST(MarketCalendarTest, ResolveShutdownDeadlineRegularDayEstAndEdt) {
   // UTC).
   const storage::market_hours est_day{
       .market_date = "2026-11-20",
-      .is_open = true,
-      .regular_open = make_utc(2026, 11, 20, 14, 30),
-      .regular_close = make_utc(2026, 11, 20, 21, 0),
+      .market_opened_at = make_utc(2026, 11, 20, 14, 30),
+      .market_closed_at = make_utc(2026, 11, 20, 21, 0),
   };
   EXPECT_EQ(resolve_shutdown_deadline(est_day), make_utc(2026, 11, 20, 20, 45));
 
@@ -86,9 +85,8 @@ TEST(MarketCalendarTest, ResolveShutdownDeadlineRegularDayEstAndEdt) {
   // UTC).
   const storage::market_hours edt_day{
       .market_date = "2026-07-15",
-      .is_open = true,
-      .regular_open = make_utc(2026, 7, 15, 13, 30),
-      .regular_close = make_utc(2026, 7, 15, 20, 0),
+      .market_opened_at = make_utc(2026, 7, 15, 13, 30),
+      .market_closed_at = make_utc(2026, 7, 15, 20, 0),
   };
   EXPECT_EQ(resolve_shutdown_deadline(edt_day), make_utc(2026, 7, 15, 19, 45));
 }
@@ -98,9 +96,8 @@ TEST(MarketCalendarTest, ResolveShutdownDeadlineEarlyCloseHalfDay) {
   // -> 12:45 EST (17:45 UTC).
   const storage::market_hours early_close{
       .market_date = "2026-11-27",
-      .is_open = true,
-      .regular_open = make_utc(2026, 11, 27, 14, 30),
-      .regular_close = make_utc(2026, 11, 27, 18, 0),
+      .market_opened_at = make_utc(2026, 11, 27, 14, 30),
+      .market_closed_at = make_utc(2026, 11, 27, 18, 0),
   };
   EXPECT_EQ(
       resolve_shutdown_deadline(early_close), make_utc(2026, 11, 27, 17, 45));
@@ -109,17 +106,15 @@ TEST(MarketCalendarTest, ResolveShutdownDeadlineEarlyCloseHalfDay) {
 TEST(MarketCalendarTest, ResolveShutdownDeadlineClosedHolidayReturnsNullopt) {
   const storage::market_hours holiday{
       .market_date = "2026-12-25",
-      .is_open = false,
   };
   EXPECT_EQ(resolve_shutdown_deadline(holiday), std::nullopt);
 }
 
-TEST(MarketCalendarTest, ResolveShutdownDeadlineOpenWithoutRegularCloseThrows) {
+TEST(MarketCalendarTest, ResolveShutdownDeadlineOpenWithoutMarketCloseThrows) {
   const storage::market_hours invalid_hours{
       .market_date = "2026-11-20",
-      .is_open = true,
-      .regular_open = make_utc(2026, 11, 20, 14, 30),
-      .regular_close = std::nullopt,
+      .market_opened_at = make_utc(2026, 11, 20, 14, 30),
+      .market_closed_at = std::nullopt,
   };
   EXPECT_THROW(
       (void)resolve_shutdown_deadline(invalid_hours), std::runtime_error);

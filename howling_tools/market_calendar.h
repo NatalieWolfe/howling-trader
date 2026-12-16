@@ -22,15 +22,15 @@ current_market_date_et(std::chrono::system_clock::time_point now);
 /**
  * @brief Resolves the session shutdown deadline from equity market hours.
  *
- * Returns `std::nullopt` when the market is closed (`!hours.is_open`). When
- * open, returns 15 minutes before `hours.regular_close` (for example, `15:45`
- * ET on a standard `16:00` ET close, or `12:45` ET on a `13:00` ET early-close
- * half-day).
+ * Returns `std::nullopt` when the market is closed (`!hours.is_open()`). When
+ * open, returns 15 minutes before `hours.market_closed_at` (for example,
+ * `15:45` ET on a standard `16:00` ET close, or `12:45` ET on a `13:00` ET
+ * early-close half-day).
  *
  * @param hours Equity market hours record for the trading day.
  *
- * @throws std::runtime_error If `hours.is_open` is true but
- * `hours.regular_close` is missing.
+ * @throws std::runtime_error If `hours.is_open()` is true but
+ * `hours.market_closed_at` is missing.
  *
  * @return UTC shutdown deadline, or `std::nullopt` if the market is closed.
  */
