@@ -1,4 +1,5 @@
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//infrastructure:multirun.bzl", "multirun")
 
 package_group(
@@ -12,6 +13,7 @@ exports_files([
     "caddy/Dockerfile",
     "containers.bzl",
     "docker-compose.yml",
+    "env-file.sh",
     "multirun.bzl",
 ])
 
@@ -37,9 +39,17 @@ sh_binary(
         "bao/config.hcl",
         "caddy/Dockerfile",
         "docker-compose.yml",
+        "env-file.sh",
         "//grafana:dashboards",
         "//grafana:provisioning",
     ],
+)
+
+sh_test(
+    name = "env_file_test",
+    size = "small",
+    srcs = ["env_file_test.sh"],
+    data = ["env-file.sh"],
 )
 
 sh_binary(

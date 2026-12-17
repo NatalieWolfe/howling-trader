@@ -8,46 +8,7 @@ else
   cd "${SCRIPT_DIR}"
 fi
 
-load_env_file() {
-  local env_file="$1"
-  local line key val first_char last_char
-  [ -f "${env_file}" ] || return 0
-
-  while IFS= read -r line || [ -n "${line}" ]; do
-    line="${line%$'\r'}"
-    case "${line}" in
-      ""|\#*)
-        continue
-        ;;
-    esac
-    if [[ "${line}" =~ ^[[:space:]]*# ]] || [[ "${line}" =~ ^[[:space:]]*$ ]]; then
-      continue
-    fi
-    line="${line#"${line%%[![:space:]]*}"}"
-    if [[ "${line}" == export[[:space:]]* ]]; then
-      line="${line#export}"
-      line="${line#"${line%%[![:space:]]*}"}"
-    fi
-    if [[ ! "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
-      continue
-    fi
-    key="${BASH_REMATCH[1]}"
-    val="${BASH_REMATCH[2]}"
-    val="${val#"${val%%[![:space:]]*}"}"
-    val="${val%"${val##*[![:space:]]}"}"
-    if [ "${#val}" -ge 2 ]; then
-      first_char="${val:0:1}"
-      last_char="${val: -1}"
-      if { [ "${first_char}" = '"' ] && [ "${last_char}" = '"' ]; } || \
-         { [ "${first_char}" = "'" ] && [ "${last_char}" = "'" ]; }; then
-        val="${val:1:${#val}-2}"
-      fi
-    fi
-    if [ -z "${!key:-}" ]; then
-      export "${key}=${val}"
-    fi
-  done < "${env_file}"
-}
+source "./env-file.sh"
 
 load_env_file ".env"
 
