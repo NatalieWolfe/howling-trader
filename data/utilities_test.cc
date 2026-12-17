@@ -16,11 +16,10 @@ using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
 
+// Returns every non-unspecified trading symbol in descriptor order.
 std::vector<Symbol> expected_all_symbols() {
   std::vector<Symbol> expected;
-  for (Symbol symbol : ::howling::list_stock_symbols()) {
-    expected.push_back(symbol);
-  }
+  expected.append_range(list_stock_symbols());
   return expected;
 }
 

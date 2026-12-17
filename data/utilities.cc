@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <generator>
-#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,19 +18,9 @@
 #include "strings/trim.h"
 
 namespace howling::stock {
-namespace {
-
-std::string to_upper_string(std::string_view text) {
-  std::string upper;
-  upper.reserve(text.size());
-  for (char c : text) upper.push_back(::howling::to_upper(c));
-  return upper;
-}
-
-} // namespace
 
 bool AbslParseFlag(absl::string_view text, Symbol* symbol, std::string* error) {
-  std::string stock_name = to_upper_string(text);
+  std::string stock_name = to_upper(text);
   if (Symbol_Parse(stock_name, symbol)) return true;
   *error = absl::StrCat("Unknown stock symbol: ", text);
   return false;
@@ -43,21 +32,19 @@ std::string AbslUnparseFlag(Symbol symbol) {
 
 bool AbslParseFlag(
     absl::string_view text, std::vector<Symbol>* symbols, std::string* error) {
-  std::string_view trimmed = ::howling::trim(text);
-  if (to_upper_string(trimmed) == "ALL") {
+  std::string_view trimmed = trim(text);
+  if (to_upper(trimmed) == "ALL") {
     symbols->clear();
-    for (Symbol symbol : ::howling::list_stock_symbols()) {
-      symbols->push_back(symbol);
-    }
+    symbols->append_range(list_stock_symbols());
     return true;
   }
 
   std::vector<Symbol> parsed;
   for (absl::string_view raw_token :
        absl::StrSplit(trimmed, ',', absl::SkipEmpty())) {
-    std::string_view token = ::howling::trim(raw_token);
+    std::string_view token = trim(raw_token);
     if (token.empty()) continue;
-    if (to_upper_string(token) == "ALL") {
+    if (to_upper(token) == "ALL") {
       *error = "Stock symbol 'ALL' cannot be combined with other symbols.";
       return false;
     }
