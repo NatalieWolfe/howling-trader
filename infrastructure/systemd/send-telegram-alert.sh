@@ -5,46 +5,7 @@ UNIT_NAME="${1:?Usage: send-telegram-alert.sh <unit-name>}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/../.env"
-
-read_env_var() {
-  local target_key="$1"
-  local env_file="$2"
-  local line key val first_char last_char result=""
-  [ -f "${env_file}" ] || return 0
-
-  while IFS= read -r line || [ -n "${line}" ]; do
-    line="${line%$'\r'}"
-    if [[ "${line}" =~ ^[[:space:]]*# ]] || [[ "${line}" =~ ^[[:space:]]*$ ]]; then
-      continue
-    fi
-    line="${line#"${line%%[![:space:]]*}"}"
-    if [[ "${line}" == export[[:space:]]* ]]; then
-      line="${line#export}"
-      line="${line#"${line%%[![:space:]]*}"}"
-    fi
-    if [[ ! "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
-      continue
-    fi
-    key="${BASH_REMATCH[1]}"
-    if [ "${key}" != "${target_key}" ]; then
-      continue
-    fi
-    val="${BASH_REMATCH[2]}"
-    val="${val#"${val%%[![:space:]]*}"}"
-    val="${val%"${val##*[![:space:]]}"}"
-    if [ "${#val}" -ge 2 ]; then
-      first_char="${val:0:1}"
-      last_char="${val: -1}"
-      if { [ "${first_char}" = '"' ] && [ "${last_char}" = '"' ]; } || \
-         { [ "${first_char}" = "'" ] && [ "${last_char}" = "'" ]; }; then
-        val="${val:1:${#val}-2}"
-      fi
-    fi
-    result="${val}"
-  done < "${env_file}"
-
-  printf '%s' "${result}"
-}
+source "${SCRIPT_DIR}/../env-file.sh"
 
 if [ -z "${TELEGRAM_BOT_TOKEN:-}" ]; then
   TELEGRAM_BOT_TOKEN="$(read_env_var "TELEGRAM_BOT_TOKEN" "${ENV_FILE}")"
