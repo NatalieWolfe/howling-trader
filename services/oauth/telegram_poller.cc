@@ -180,6 +180,7 @@ ssl::stream<beast::tcp_stream> connect_telegram_tls(
         static_cast<int>(::ERR_get_error()), asio::error::get_ssl_category()}};
   }
 
+  // Resolve the telegram host.
   asio::ip::tcp::resolver resolver{ioc};
   asio::ip::tcp::resolver::results_type endpoints;
   run_with_timeout(
@@ -199,6 +200,7 @@ ssl::stream<beast::tcp_stream> connect_telegram_tls(
       },
       [&resolver]() { resolver.cancel(); });
 
+  // Connect to telegram server.
   beast::tcp_stream& lowest = beast::get_lowest_layer(stream);
   lowest.expires_never();
   run_with_timeout(
@@ -215,6 +217,7 @@ ssl::stream<beast::tcp_stream> connect_telegram_tls(
       },
       [&stream]() { close_socket(stream); });
 
+  // Perform TLS handshake.
   run_with_timeout(
       ioc,
       IO_STEP_TIMEOUT,
@@ -228,6 +231,7 @@ ssl::stream<beast::tcp_stream> connect_telegram_tls(
 }
 
 // Builds the HTTP POST request for Telegram `getUpdates`.
+// See https://core.telegram.org/bots/api#getupdates.
 http::request<http::string_body> build_get_updates_request(
     std::string_view host,
     std::string_view token,
@@ -330,12 +334,11 @@ void telegram_poller::run(const cancellation& cancel) {
   while (!cancel.is_cancelled()) {
     try {
       backoff(
-          backoff_options{
-              .initial_delay = INITIAL_RETRY_BACKOFF,
-              .maximum_delay = MAX_RETRY_BACKOFF,
-              .deadline = std::chrono::steady_clock::duration::max(),
-              .exponent = 2.0,
-              .cancel = cancel},
+          {.initial_delay = INITIAL_RETRY_BACKOFF,
+           .maximum_delay = MAX_RETRY_BACKOFF,
+           .deadline = std::chrono::steady_clock::duration::max(),
+           .exponent = 2.0,
+           .cancel = cancel},
           [&]() {
             try {
               _poll_once(cancel);
@@ -386,7 +389,7 @@ void telegram_poller::_process_updates(const Json::Value& updates) {
 
     const std::int64_t update_id = update["update_id"].asInt64();
     if (update_id < 0 ||
-        update_id >= std::numeric_limits<std::int64_t>::max()) {
+        update_id == std::numeric_limits<std::int64_t>::max()) {
       LOG(WARNING) << "Ignoring Telegram update with out-of-range update_id: "
                    << update_id;
       continue;
