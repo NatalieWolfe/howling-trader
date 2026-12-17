@@ -64,26 +64,32 @@ constexpr std::chrono::seconds IO_STEP_TIMEOUT{15};
 constexpr std::chrono::seconds INITIAL_RETRY_BACKOFF{1};
 constexpr std::chrono::seconds MAX_RETRY_BACKOFF{30};
 
-bool is_refresh_command(std::string_view raw_text) {
+// Extracts the leading slash command (e.g. "/help", "/refresh") from a Telegram
+// message, stripping an optional valid "@bot_username" suffix and ignoring
+// trailing arguments. Returns an empty string_view if not a valid command.
+std::string_view parse_command(std::string_view raw_text) {
   const std::string_view text = trim(raw_text);
-  if (text == "/refresh") return true;
-  if (text.size() > 8 && text.starts_with("/refresh") &&
-      std::isspace(static_cast<unsigned char>(text[8]))) {
-    return true;
+  if (text.size() < 2 || text.front() != '/') return {};
+
+  std::size_t token_end = 0;
+  while (token_end < text.size() &&
+         !std::isspace(static_cast<unsigned char>(text[token_end]))) {
+    ++token_end;
   }
-  if (text.starts_with("/refresh@")) {
-    const std::string_view rest = text.substr(9);
-    if (rest.empty()) return false;
-    std::size_t idx = 0;
-    while (idx < rest.size() &&
-           !std::isspace(static_cast<unsigned char>(rest[idx]))) {
-      const unsigned char ch = static_cast<unsigned char>(rest[idx]);
-      if (!std::isalnum(ch) && ch != '_') return false;
-      ++idx;
+  const std::string_view token = text.substr(0, token_end);
+  const std::size_t at_pos = token.find('@');
+  const std::string_view command =
+      at_pos == std::string_view::npos ? token : token.substr(0, at_pos);
+  if (command.size() < 2) return {};
+
+  if (at_pos != std::string_view::npos) {
+    const std::string_view bot_name = token.substr(at_pos + 1);
+    if (bot_name.empty()) return {};
+    for (unsigned char ch : bot_name) {
+      if (!std::isalnum(ch) && ch != '_') return {};
     }
-    return idx > 0;
   }
-  return false;
+  return command;
 }
 
 void close_socket(ssl::stream<beast::tcp_stream>& stream) {
@@ -356,16 +362,32 @@ void telegram_poller::_process_updates(const Json::Value& updates) {
       continue;
     }
 
-    if (!message.isMember("text") || !message["text"].isString()) { continue; }
+    if (!message.isMember("text") || !message["text"].isString()) continue;
 
-    if (!is_refresh_command(message["text"].asString())) { continue; }
-
-    try {
-      _handle_refresh_command();
-    } catch (const std::exception& e) {
-      LOG(ERROR) << "Failed to handle Telegram /refresh command: " << e.what();
+    const std::string text = message["text"].asString();
+    const std::string_view command = parse_command(text);
+    if (command == "/refresh") {
+      try {
+        _handle_refresh_command();
+      } catch (const std::exception& e) {
+        LOG(ERROR) << "Failed to handle Telegram /refresh command: "
+                   << e.what();
+      }
+    } else if (command == "/help") {
+      try {
+        _handle_help_command();
+      } catch (const std::exception& e) {
+        LOG(ERROR) << "Failed to handle Telegram /help command: " << e.what();
+      }
     }
   }
+}
+
+void telegram_poller::_handle_help_command() {
+  send_notification(
+      "Available commands:\n"
+      "/help - Show this help message\n"
+      "/refresh - Send a fresh Schwab OAuth authorization link");
 }
 
 void telegram_poller::_handle_refresh_command() {

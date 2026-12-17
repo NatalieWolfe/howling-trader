@@ -494,5 +494,178 @@ TEST_F(
   EXPECT_EQ(to_json(reqs[2].body)["offset"].asInt64(), 301);
 }
 
+TEST_F(TelegramPollerTest, HandlesHelpCommandAndListsAvailableCommands) {
+  telegram_server_fake server;
+  server.enqueue_get_updates_response(R"json({
+    "ok": true,
+    "result": [
+      {
+        "update_id": 400,
+        "message": {
+          "message_id": 1,
+          "chat": {"id": "test_chat_id"},
+          "text": "  /help  "
+        }
+      }
+    ]
+  })json");
+  server.set_hang_get_updates(true);
+  server.start();
+
+  // StrictMock<_db> ensures /help does not touch the database.
+  cancellation cancel;
+  telegram_poller poller(
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
+  std::jthread poller_thread([&]() { poller.run(cancel); });
+
+  // Expect: 1st getUpdates -> sendMessage -> 2nd getUpdates (hanging).
+  ASSERT_TRUE(server.wait_for_request_count(3, seconds(5)));
+  cancel.cancel();
+  poller_thread.join();
+
+  const std::vector<telegram_server_fake::recorded_request> reqs =
+      server.requests();
+  ASSERT_GE(reqs.size(), 3u);
+
+  EXPECT_EQ(
+      reqs[1].target,
+      "/bot" + std::string{telegram_server_fake::BOT_TOKEN} + "/sendMessage");
+  const Json::Value reply = to_json(reqs[1].body);
+  EXPECT_EQ(reply["chat_id"].asString(), telegram_server_fake::CHAT_ID);
+  EXPECT_THAT(reply["text"].asString(), HasSubstr("/help"));
+  EXPECT_THAT(reply["text"].asString(), HasSubstr("/refresh"));
+  EXPECT_EQ(to_json(reqs[2].body)["offset"].asInt64(), 401);
+}
+
+TEST_F(
+    TelegramPollerTest,
+    HandlesHelpWithBotMentionAndArgsAndIgnoresMalformedOrUnauthorized) {
+  telegram_server_fake server;
+  server.enqueue_get_updates_response(R"json({
+    "ok": true,
+    "result": [
+      {
+        "update_id": 500,
+        "message": {
+          "chat": {"id": 999999},
+          "text": "/help"
+        }
+      },
+      {
+        "update_id": 501,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/helping"
+        }
+      },
+      {
+        "update_id": 502,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help@"
+        }
+      },
+      {
+        "update_id": 503,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help@MyBot!bad"
+        }
+      },
+      {
+        "update_id": 504,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help@howling_bot"
+        }
+      },
+      {
+        "update_id": 505,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help extra"
+        }
+      },
+      {
+        "update_id": 506,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help@howling_bot extra"
+        }
+      }
+    ]
+  })json");
+  server.set_hang_get_updates(true);
+  server.start();
+
+  cancellation cancel;
+  telegram_poller poller(
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
+  std::jthread poller_thread([&]() { poller.run(cancel); });
+
+  // 1st getUpdates + 3 sendMessage replies (504, 505, 506) + 2nd getUpdates.
+  ASSERT_TRUE(server.wait_for_request_count(5, seconds(5)));
+  cancel.cancel();
+  poller_thread.join();
+
+  const std::vector<telegram_server_fake::recorded_request> reqs =
+      server.requests();
+  ASSERT_GE(reqs.size(), 5u);
+  const std::string send_target =
+      "/bot" + std::string{telegram_server_fake::BOT_TOKEN} + "/sendMessage";
+  EXPECT_EQ(reqs[1].target, send_target);
+  EXPECT_EQ(reqs[2].target, send_target);
+  EXPECT_EQ(reqs[3].target, send_target);
+  EXPECT_EQ(to_json(reqs[4].body)["offset"].asInt64(), 507);
+}
+
+TEST_F(TelegramPollerTest, HelpSendOutageLogsErrorAndContinuesPolling) {
+  telegram_server_fake server;
+  server.enqueue_get_updates_response(R"json({
+    "ok": true,
+    "result": [
+      {
+        "update_id": 600,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help"
+        }
+      }
+    ]
+  })json");
+  server.set_send_message_error_count(1, 500, "telegram send outage");
+  server.enqueue_get_updates_response(R"json({
+    "ok": true,
+    "result": [
+      {
+        "update_id": 601,
+        "message": {
+          "chat": {"id": "test_chat_id"},
+          "text": "/help"
+        }
+      }
+    ]
+  })json");
+  server.set_hang_get_updates(true);
+  server.start();
+
+  cancellation cancel;
+  telegram_poller poller(
+      _db, {.poll_timeout = seconds{1}, .ca_cert_pem = server.ca_cert_pem()});
+  std::jthread poller_thread([&]() { poller.run(cancel); });
+
+  // 1st getUpdates -> failed sendMessage -> 2nd getUpdates -> ok sendMessage ->
+  // 3rd getUpdates.
+  ASSERT_TRUE(server.wait_for_request_count(5, seconds(5)));
+  cancel.cancel();
+  poller_thread.join();
+
+  const std::vector<telegram_server_fake::recorded_request> reqs =
+      server.requests();
+  ASSERT_GE(reqs.size(), 5u);
+  EXPECT_EQ(to_json(reqs[2].body)["offset"].asInt64(), 601);
+  EXPECT_EQ(to_json(reqs[4].body)["offset"].asInt64(), 602);
+}
+
 } // namespace
 } // namespace howling::oauth
