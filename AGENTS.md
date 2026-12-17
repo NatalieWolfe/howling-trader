@@ -11,8 +11,7 @@ includes, and Bazel conventions.
 ## Build, Test & Format
 
 - **Full test suite**: `bazel test //...` (CI runs
-  `CC=gcc-14 CXX=g++-14 bazel test --config=ci //...` with
-  `--compilation_mode=opt`).
+  `bazel test --config=ci //...` with `--compilation_mode=opt`).
 - **Docker-backed test**: `//services/db:postgres_database_test`
   (`services/db/run_postgres_database_test.sh`) is `local` and spawns a
   `postgres:16-alpine` Docker container.
