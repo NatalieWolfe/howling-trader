@@ -17,7 +17,7 @@ namespace howling {
  * @return Market calendar date string formatted as `YYYY-MM-DD`.
  */
 [[nodiscard]] std::string
-current_market_date_et(std::chrono::system_clock::time_point now);
+current_market_date(std::chrono::system_clock::time_point now);
 
 /**
  * @brief Resolves the session shutdown deadline from equity market hours.

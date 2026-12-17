@@ -30,45 +30,37 @@ system_clock::time_point make_utc(
       hours{hour_value} + minutes{minute_value} + seconds{second_value};
 }
 
-TEST(MarketCalendarTest, CurrentMarketDateEtFormatsEstDateAndRollover) {
+TEST(MarketCalendarTest, CurrentMarketDateFormatsEstDateAndRollover) {
   // 2026-11-21 04:59:59 UTC is 2026-11-20 23:59:59 EST.
   EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 11, 21, 4, 59, 59)), "2026-11-20");
+      current_market_date(make_utc(2026, 11, 21, 4, 59, 59)), "2026-11-20");
   // 2026-11-21 05:00:00 UTC is 2026-11-21 00:00:00 EST.
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 11, 21, 5, 0, 0)), "2026-11-21");
+  EXPECT_EQ(current_market_date(make_utc(2026, 11, 21, 5, 0, 0)), "2026-11-21");
 }
 
-TEST(MarketCalendarTest, CurrentMarketDateEtFormatsEdtDateAndRollover) {
+TEST(MarketCalendarTest, CurrentMarketDateFormatsEdtDateAndRollover) {
   // 2026-07-16 03:59:59 UTC is 2026-07-15 23:59:59 EDT.
   EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 7, 16, 3, 59, 59)), "2026-07-15");
+      current_market_date(make_utc(2026, 7, 16, 3, 59, 59)), "2026-07-15");
   // 2026-07-16 04:00:00 UTC is 2026-07-16 00:00:00 EDT.
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 7, 16, 4, 0, 0)), "2026-07-16");
+  EXPECT_EQ(current_market_date(make_utc(2026, 7, 16, 4, 0, 0)), "2026-07-16");
 }
 
-TEST(MarketCalendarTest, CurrentMarketDateEtHandlesDstTransitions) {
+TEST(MarketCalendarTest, CurrentMarketDateHandlesDstTransitions) {
   // 2026-03-08 is US DST spring forward (EST -> EDT at 02:00 local / 07:00
   // UTC).
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 3, 8, 4, 59, 59)), "2026-03-07");
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 3, 8, 5, 0, 0)), "2026-03-08");
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 3, 9, 3, 59, 59)), "2026-03-08");
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 3, 9, 4, 0, 0)), "2026-03-09");
+  EXPECT_EQ(current_market_date(make_utc(2026, 3, 8, 4, 59, 59)), "2026-03-07");
+  EXPECT_EQ(current_market_date(make_utc(2026, 3, 8, 5, 0, 0)), "2026-03-08");
+  EXPECT_EQ(current_market_date(make_utc(2026, 3, 9, 3, 59, 59)), "2026-03-08");
+  EXPECT_EQ(current_market_date(make_utc(2026, 3, 9, 4, 0, 0)), "2026-03-09");
 
   // 2026-11-01 is US DST fall back (EDT -> EST at 02:00 local / 06:00 UTC).
   EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 11, 1, 3, 59, 59)), "2026-10-31");
+      current_market_date(make_utc(2026, 11, 1, 3, 59, 59)), "2026-10-31");
+  EXPECT_EQ(current_market_date(make_utc(2026, 11, 1, 4, 0, 0)), "2026-11-01");
   EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 11, 1, 4, 0, 0)), "2026-11-01");
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 11, 2, 4, 59, 59)), "2026-11-01");
-  EXPECT_EQ(
-      current_market_date_et(make_utc(2026, 11, 2, 5, 0, 0)), "2026-11-02");
+      current_market_date(make_utc(2026, 11, 2, 4, 59, 59)), "2026-11-01");
+  EXPECT_EQ(current_market_date(make_utc(2026, 11, 2, 5, 0, 0)), "2026-11-02");
 }
 
 TEST(MarketCalendarTest, ResolveShutdownDeadlineRegularDayEstAndEdt) {

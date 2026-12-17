@@ -221,9 +221,9 @@ void run() {
   schwab::fetch_schwab_secrets();
 
   const system_clock::time_point session_start = system_clock::now();
-  const std::string today_et = current_market_date_et(session_start);
+  const std::string market_date = current_market_date(session_start);
   schwab::api_connection api;
-  const schwab::market_hours hours = api.get_equity_market_hours(today_et);
+  const schwab::market_hours hours = api.get_equity_market_hours(market_date);
   database_pool& db_pool = registry::get_service<database_pool>();
   db_pool.acquire()->save_market_hours(to_storage_market_hours(hours)).get();
 
