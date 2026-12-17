@@ -23,17 +23,42 @@
 #include "data/stock.pb.h"
 #include "functional/retry.h"
 #include "net/connect.h"
-#include "services/db/schema/market_hours.h"
 #include "signaling/cancellation.h"
 #include "json/json.h"
 
 namespace howling::schwab {
+
+/**
+ * @brief Equity market session hours returned by the Schwab Market Hours API.
+ */
+struct market_hours {
+  using time_point = std::chrono::system_clock::time_point;
+
+  std::string market_date; // YYYY-MM-DD (America/New_York).
+  std::optional<time_point> market_opened_at;
+  std::optional<time_point> market_closed_at;
+  std::optional<time_point> pre_market_opened_at;
+  std::optional<time_point> after_hours_closed_at;
+
+  /**
+   * @brief Returns true if the regular market session opened on this date.
+   */
+  [[nodiscard]] bool is_open() const { return market_opened_at.has_value(); }
+};
 
 // TODO: Introduce a virtual base interface for this class to enable mocking and
 // facilitate unit testing of services that depend on it.
 class api_connection {
 public:
   api_connection();
+
+  /**
+   * @brief Constructs an API connection using a caller-provided TLS
+   * connection.
+   *
+   * @throws std::invalid_argument If @p conn is null.
+   */
+  explicit api_connection(std::unique_ptr<net::connection> conn);
 
   struct get_history_parameters {
     std::string_view period_type = "day";
@@ -63,7 +88,7 @@ public:
    * @throws std::runtime_error If the API request fails or returns invalid
    * JSON.
    */
-  storage::market_hours get_equity_market_hours(std::string_view market_date);
+  market_hours get_equity_market_hours(std::string_view market_date);
 
   struct order_parameters {
     std::string_view account_id;
@@ -196,20 +221,5 @@ private:
   command_callback_type _data_cb;
   command_callback_type _market_cb;
 };
-
-/**
- * @brief Parses a Schwab `/marketdata/v1/markets/equity` JSON payload into
- * `storage::market_hours`.
- *
- * @param root Parsed JSON response from the Schwab equity market hours API.
- * @param market_date Trading date formatted as `YYYY-MM-DD`.
- *
- * @throws std::invalid_argument If @p market_date is empty or any timestamp is
- *   malformed.
- * @throws std::runtime_error If the JSON payload does not match the expected
- *   Schwab market hours schema.
- */
-storage::market_hours parse_equity_market_hours_json(
-    const Json::Value& root, std::string_view market_date);
 
 } // namespace howling::schwab
