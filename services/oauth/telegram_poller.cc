@@ -36,6 +36,7 @@
 #include "boost/beast/http/verb.hpp"
 #include "boost/beast/http/write.hpp"
 #include "boost/beast/version.hpp"
+#include "functional/retry.h"
 #include "openssl/err.h"
 #include "openssl/ssl.h"
 #include "services/oauth/auth_service.h"
@@ -43,7 +44,6 @@
 #include "signaling/cancellation.h"
 #include "strings/json.h"
 #include "strings/trim.h"
-#include "time/wait.h"
 #include "json/value.h"
 
 ABSL_DECLARE_FLAG(std::string, telegram_bot_token);
@@ -64,6 +64,9 @@ constexpr std::chrono::seconds IO_STEP_TIMEOUT{15};
 constexpr std::chrono::seconds INITIAL_RETRY_BACKOFF{1};
 constexpr std::chrono::seconds MAX_RETRY_BACKOFF{30};
 
+// Matches Telegram `/refresh` commands with optional arguments or a group-chat
+// bot mention suffix, e.g. "/refresh", "/refresh now", "/refresh@howling_bot",
+// or "/refresh@howling_bot now".
 bool is_refresh_command(std::string_view raw_text) {
   const std::string_view text = trim(raw_text);
   if (text == "/refresh") return true;
@@ -71,6 +74,8 @@ bool is_refresh_command(std::string_view raw_text) {
       std::isspace(static_cast<unsigned char>(text[8]))) {
     return true;
   }
+  // Group-chat bot mention form, e.g. "/refresh@howling_bot" or
+  // "/refresh@howling_bot now". Telegram usernames allow [A-Za-z0-9_].
   if (text.starts_with("/refresh@")) {
     const std::string_view rest = text.substr(9);
     if (rest.empty()) return false;
@@ -86,6 +91,7 @@ bool is_refresh_command(std::string_view raw_text) {
   return false;
 }
 
+// Cancels pending I/O and closes the underlying TCP socket of a TLS stream.
 void close_socket(ssl::stream<beast::tcp_stream>& stream) {
   beast::tcp_stream& lowest = beast::get_lowest_layer(stream);
   lowest.cancel();
@@ -96,6 +102,8 @@ void close_socket(ssl::stream<beast::tcp_stream>& stream) {
   }
 }
 
+// Runs a single asynchronous Boost.Asio operation with timeout and cancellation
+// support.
 template <typename StartOp, typename CancelOp>
 void run_with_timeout(
     asio::io_context& ioc,
@@ -146,54 +154,33 @@ void run_with_timeout(
   if (op_error) throw beast::system_error{op_error};
 }
 
-} // namespace
-
-telegram_poller::telegram_poller(database& db, telegram_poller_options options)
-    : _db{db}, _options{std::move(options)} {
-  if (_options.poll_timeout < std::chrono::seconds{0}) {
-    throw std::invalid_argument("poll_timeout must be non-negative.");
-  }
-}
-
-void telegram_poller::run(const cancellation& cancel) {
-  std::chrono::seconds backoff = INITIAL_RETRY_BACKOFF;
-  while (!cancel.is_cancelled()) {
-    try {
-      _poll_once(cancel);
-      backoff = INITIAL_RETRY_BACKOFF;
-    } catch (const std::exception& e) {
-      if (cancel.is_cancelled()) break;
-      LOG(WARNING) << "Telegram polling error: " << e.what();
-      if (wait_for(backoff, cancel) == wait_result::CANCELLED) break;
-      backoff = std::min(backoff * 2, MAX_RETRY_BACKOFF);
-    }
-  }
-}
-
-void telegram_poller::_poll_once(const cancellation& cancel) {
-  if (cancel.is_cancelled()) return;
-  check_telegram_flags();
-
-  const std::string token = absl::GetFlag(FLAGS_telegram_bot_token);
-  const std::string host = absl::GetFlag(FLAGS_telegram_host);
-  const std::string port = std::to_string(absl::GetFlag(FLAGS_telegram_port));
-
-  asio::io_context ioc;
-  asio::ip::tcp::resolver resolver{ioc};
+// Configures a TLS client context using either a custom CA PEM or system CAs.
+ssl::context make_ssl_context(std::string_view ca_cert_pem) {
   ssl::context ssl_ctx{ssl::context::tls_client};
-  if (_options.ca_cert_pem.empty()) {
+  if (ca_cert_pem.empty()) {
     ssl_ctx.set_default_verify_paths();
   } else {
-    ssl_ctx.add_certificate_authority(asio::buffer(_options.ca_cert_pem));
+    ssl_ctx.add_certificate_authority(asio::buffer(ca_cert_pem));
   }
   ssl_ctx.set_verify_mode(ssl::verify_peer);
+  return ssl_ctx;
+}
 
+// Resolves `host:port`, opens a TCP connection, and completes the TLS
+// handshake.
+ssl::stream<beast::tcp_stream> connect_telegram_tls(
+    asio::io_context& ioc,
+    ssl::context& ssl_ctx,
+    const std::string& host,
+    const std::string& port,
+    const cancellation& cancel) {
   ssl::stream<beast::tcp_stream> stream{ioc, ssl_ctx};
   if (!::SSL_set_tlsext_host_name(stream.native_handle(), host.c_str())) {
     throw beast::system_error{beast::error_code{
         static_cast<int>(::ERR_get_error()), asio::error::get_ssl_category()}};
   }
 
+  asio::ip::tcp::resolver resolver{ioc};
   asio::ip::tcp::resolver::results_type endpoints;
   run_with_timeout(
       ioc,
@@ -237,9 +224,18 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
       },
       [&stream]() { close_socket(stream); });
 
+  return stream;
+}
+
+// Builds the HTTP POST request for Telegram `getUpdates`.
+http::request<http::string_body> build_get_updates_request(
+    std::string_view host,
+    std::string_view token,
+    std::int64_t next_offset,
+    std::chrono::seconds poll_timeout) {
   Json::Value body(Json::objectValue);
-  body["offset"] = static_cast<Json::Int64>(_next_offset);
-  body["timeout"] = static_cast<Json::Int64>(_options.poll_timeout.count());
+  body["offset"] = static_cast<Json::Int64>(next_offset);
+  body["timeout"] = static_cast<Json::Int64>(poll_timeout.count());
   Json::Value allowed_updates(Json::arrayValue);
   allowed_updates.append("message");
   body["allowed_updates"] = std::move(allowed_updates);
@@ -253,7 +249,16 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
   req.set(http::field::content_type, "application/json");
   req.set(http::field::content_length, std::to_string(body_str.size()));
   req.body() = body_str;
+  return req;
+}
 
+// Sends an HTTP request over `stream`, reads the response, and closes TLS.
+http::response<http::string_body> exchange_http_request(
+    ssl::stream<beast::tcp_stream>& stream,
+    asio::io_context& ioc,
+    const http::request<http::string_body>& req,
+    std::chrono::seconds read_timeout,
+    const cancellation& cancel) {
   run_with_timeout(
       ioc,
       IO_STEP_TIMEOUT,
@@ -271,8 +276,6 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
 
   beast::flat_buffer buffer;
   http::response<http::string_body> res;
-  const std::chrono::seconds read_timeout =
-      _options.poll_timeout + IO_STEP_TIMEOUT;
   run_with_timeout(
       ioc,
       read_timeout,
@@ -291,7 +294,13 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
 
   beast::error_code shutdown_ec;
   stream.shutdown(shutdown_ec);
+  return res;
+}
 
+// Validates the HTTP status and JSON envelope of a `getUpdates` response and
+// returns its `result` array.
+Json::Value
+parse_get_updates_response(const http::response<http::string_body>& res) {
   if (res.result() != http::status::ok) {
     throw std::runtime_error(
         std::format(
@@ -305,8 +314,65 @@ void telegram_poller::_poll_once(const cancellation& cancel) {
       !root["result"].isArray()) {
     throw std::runtime_error("Invalid Telegram getUpdates response.");
   }
+  return root["result"];
+}
 
-  _process_updates(root["result"]);
+} // namespace
+
+telegram_poller::telegram_poller(database& db, telegram_poller_options options)
+    : _db{db}, _options{std::move(options)} {
+  if (_options.poll_timeout < std::chrono::seconds{0}) {
+    throw std::invalid_argument("poll_timeout must be non-negative.");
+  }
+}
+
+void telegram_poller::run(const cancellation& cancel) {
+  while (!cancel.is_cancelled()) {
+    try {
+      backoff(
+          backoff_options{
+              .initial_delay = INITIAL_RETRY_BACKOFF,
+              .maximum_delay = MAX_RETRY_BACKOFF,
+              .deadline = std::chrono::steady_clock::duration::max(),
+              .exponent = 2.0,
+              .cancel = cancel},
+          [&]() {
+            try {
+              _poll_once(cancel);
+            } catch (const std::exception& e) {
+              if (cancel.is_cancelled()) throw;
+              LOG(WARNING) << "Telegram polling error: " << e.what();
+              throw retriable_error(e.what());
+            }
+          });
+    } catch (const retry_cancelled_error&) {
+      break;
+    } catch (const std::exception&) {
+      if (cancel.is_cancelled()) break;
+      throw;
+    }
+  }
+}
+
+void telegram_poller::_poll_once(const cancellation& cancel) {
+  if (cancel.is_cancelled()) return;
+  check_telegram_flags();
+
+  const std::string token = absl::GetFlag(FLAGS_telegram_bot_token);
+  const std::string host = absl::GetFlag(FLAGS_telegram_host);
+  const std::string port = std::to_string(absl::GetFlag(FLAGS_telegram_port));
+
+  asio::io_context ioc;
+  ssl::context ssl_ctx = make_ssl_context(_options.ca_cert_pem);
+  ssl::stream<beast::tcp_stream> stream =
+      connect_telegram_tls(ioc, ssl_ctx, host, port, cancel);
+
+  const http::request<http::string_body> req = build_get_updates_request(
+      host, token, _next_offset, _options.poll_timeout);
+  const http::response<http::string_body> res = exchange_http_request(
+      stream, ioc, req, _options.poll_timeout + IO_STEP_TIMEOUT, cancel);
+
+  _process_updates(parse_get_updates_response(res));
 }
 
 void telegram_poller::_process_updates(const Json::Value& updates) {
