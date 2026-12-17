@@ -202,8 +202,21 @@ cc_library(
         ":stock_cc_proto",
         "//files",
         "//strings:format",
+        "//strings:trim",
         "@abseil-cpp//absl/strings",
         "@protobuf",
+    ],
+)
+
+cc_test(
+    name = "utilities_test",
+    size = "small",
+    srcs = ["utilities_test.cc"],
+    deps = [
+        ":stock_cc_proto",
+        ":utilities",
+        "@abseil-cpp//absl/flags:flag",
+        "@googletest//:gtest_main",
     ],
 )
 
