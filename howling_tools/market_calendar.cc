@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "services/db/schema/market_hours.h"
+#include "api/schwab.h"
 #include "time/market_time.h"
 
 namespace howling {
@@ -26,7 +26,7 @@ std::string current_market_date_et(std::chrono::system_clock::time_point now) {
 }
 
 std::optional<std::chrono::system_clock::time_point>
-resolve_shutdown_deadline(const storage::market_hours& hours) {
+resolve_shutdown_deadline(const schwab::market_hours& hours) {
   if (!hours.is_open()) return std::nullopt;
   if (!hours.market_closed_at.has_value()) {
     throw std::runtime_error(

@@ -185,6 +185,18 @@ void finalize_summary_metrics(metrics& m, const trading_state& state) {
   m.assets_value = state.total_positions_value();
 }
 
+// Converts Schwab market hours into the database storage representation.
+storage::market_hours
+to_storage_market_hours(const schwab::market_hours& hours) {
+  return {
+      .market_date = hours.market_date,
+      .market_opened_at = hours.market_opened_at,
+      .market_closed_at = hours.market_closed_at,
+      .pre_market_opened_at = hours.pre_market_opened_at,
+      .after_hours_closed_at = hours.after_hours_closed_at,
+  };
+}
+
 void run() {
   if (absl::GetFlag(FLAGS_analyzer).empty()) {
     throw std::runtime_error("Must specify an analyzer.");
@@ -211,9 +223,9 @@ void run() {
   const system_clock::time_point session_start = system_clock::now();
   const std::string today_et = current_market_date_et(session_start);
   schwab::api_connection api;
-  const storage::market_hours hours = api.get_equity_market_hours(today_et);
+  const schwab::market_hours hours = api.get_equity_market_hours(today_et);
   database_pool& db_pool = registry::get_service<database_pool>();
-  db_pool.acquire()->save_market_hours(hours).get();
+  db_pool.acquire()->save_market_hours(to_storage_market_hours(hours)).get();
 
   const std::optional<system_clock::time_point> shutdown_deadline =
       resolve_shutdown_deadline(hours);
