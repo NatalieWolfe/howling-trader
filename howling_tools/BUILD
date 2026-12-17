@@ -94,17 +94,18 @@ cc_library(
     srcs = ["market_calendar.cc"],
     hdrs = ["market_calendar.h"],
     deps = [
-        "//services/db/schema:market_hours",
+        "//api:schwab",
         "//time:market_time",
     ],
 )
 
 cc_test(
     name = "market_calendar_test",
+    size = "small",
     srcs = ["market_calendar_test.cc"],
     deps = [
         ":market_calendar",
-        "//services/db/schema:market_hours",
+        "//api:schwab",
         "@googletest//:gtest_main",
     ],
 )
