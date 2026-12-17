@@ -30,7 +30,8 @@ public:
   stream_type& stream() { return _stream; }
 
 private:
-  friend std::unique_ptr<connection> make_connection(const url&);
+  friend std::unique_ptr<connection>
+  make_connection(const url&, std::string_view);
 
   connection();
 
@@ -156,8 +157,13 @@ private:
 
 /**
  * @brief Opens a TLS-encrypted TCP connection to the specified URL.
+ *
+ * @param u           Target URL to connect to.
+ * @param ca_cert_pem Optional PEM-encoded CA certificate for TLS verification.
+ *                    Uses system default verification paths when empty.
  */
-std::unique_ptr<connection> make_connection(const url& u);
+std::unique_ptr<connection>
+make_connection(const url& u, std::string_view ca_cert_pem = "");
 
 /**
  * @brief Opens an unencrypted TCP connection to the specified URL.
