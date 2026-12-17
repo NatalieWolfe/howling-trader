@@ -31,6 +31,7 @@ cc_binary(
     name = "execute",
     srcs = ["execute.cc"],
     deps = [
+        ":market_calendar",
         ":session_shutdown",
         "//api:schwab",
         "//cli:printing",
@@ -48,6 +49,7 @@ cc_binary(
         "//services:market_watch",
         "//services:security",
         "//services/db:register",
+        "//services/db/schema:market_hours",
         "//services/registry",
         "//services/security:register",
         "//signaling:cancellation",
@@ -84,6 +86,27 @@ cc_binary(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
         "@protobuf",
+    ],
+)
+
+cc_library(
+    name = "market_calendar",
+    srcs = ["market_calendar.cc"],
+    hdrs = ["market_calendar.h"],
+    deps = [
+        "//api:schwab",
+        "//time:market_time",
+    ],
+)
+
+cc_test(
+    name = "market_calendar_test",
+    size = "small",
+    srcs = ["market_calendar_test.cc"],
+    deps = [
+        ":market_calendar",
+        "//api:schwab",
+        "@googletest//:gtest_main",
     ],
 )
 
