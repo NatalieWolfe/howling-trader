@@ -10,6 +10,15 @@
 
 namespace howling {
 
+std::string to_upper(std::string_view text) {
+  std::string output;
+  output.reserve(text.size());
+  for (unsigned char character : text) {
+    output.push_back(static_cast<char>(std::toupper(character)));
+  }
+  return output;
+}
+
 std::string to_lower(std::string_view text) {
   std::string output;
   output.reserve(text.size());

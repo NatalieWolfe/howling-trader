@@ -10,6 +10,8 @@ package howling.stock;
 //
 // Next tag: 22
 enum Symbol {
+  reserved "ALL";
+
   SYMBOL_UNSPECIFIED = 0;
   AAPL = 2;
   ANT = 7;

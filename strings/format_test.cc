@@ -40,6 +40,12 @@ TEST(EscapeMarkdownV2, Mixed) {
   EXPECT_EQ(escape_markdown_v2(input), expected);
 }
 
+TEST(ToUpper, ConvertsAsciiLetters) {
+  EXPECT_EQ(to_upper(""), "");
+  EXPECT_EQ(to_upper("ALREADY_UPPER-123"), "ALREADY_UPPER-123");
+  EXPECT_EQ(to_upper("http://LocalHost:8080"), "HTTP://LOCALHOST:8080");
+}
+
 TEST(ToLower, ConvertsAsciiLetters) {
   EXPECT_EQ(to_lower(""), "");
   EXPECT_EQ(to_lower("already_lower-123"), "already_lower-123");
