@@ -27,6 +27,7 @@
 #include "boost/url/url_view.hpp"
 #include "services/database.h"
 #include "services/db/schema/auth_token.h"
+#include "services/oauth/notification.h"
 #include "services/oauth/oauth_exchanger.h"
 
 namespace howling {
@@ -190,7 +191,19 @@ private:
     LOG(INFO) << "Received OAuth code";
 
     schwab::oauth_tokens tokens = _exchanger->exchange((*code_itr).value);
-    _db.save_refresh_token("schwab", tokens.refresh_token).get();
+    const system_clock::time_point expires_at =
+        system_clock::now() + std::chrono::days(7);
+    _db.save_refresh_token("schwab", tokens.refresh_token, expires_at).get();
+    try {
+      oauth::send_notification(
+          "Schwab OAuth completed. Refresh token saved (expires in 7 days).");
+    } catch (const std::exception& e) {
+      LOG(WARNING) << "Failed to send Schwab OAuth completion notification: "
+                   << e.what();
+    } catch (...) {
+      LOG(WARNING) << "Failed to send Schwab OAuth completion notification: "
+                      "unknown error.";
+    }
     _response.result(http::status::ok);
     _response.set(http::field::content_type, "text/plain");
     beast::ostream(_response.body())
