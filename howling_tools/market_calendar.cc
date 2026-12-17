@@ -16,7 +16,7 @@ constexpr std::chrono::minutes SHUTDOWN_LEAD_TIME{15};
 
 } // namespace
 
-std::string current_market_date_et(std::chrono::system_clock::time_point now) {
+std::string current_market_date(std::chrono::system_clock::time_point now) {
   const std::chrono::year_month_day trading_date{market_trading_day(now)};
   return std::format(
       "{:04d}-{:02d}-{:02d}",
