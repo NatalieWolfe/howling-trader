@@ -28,11 +28,37 @@
 
 namespace howling::schwab {
 
+/**
+ * @brief Equity market session hours returned by the Schwab Market Hours API.
+ */
+struct market_hours {
+  using time_point = std::chrono::system_clock::time_point;
+
+  std::string market_date; // YYYY-MM-DD (America/New_York).
+  std::optional<time_point> market_opened_at;
+  std::optional<time_point> market_closed_at;
+  std::optional<time_point> pre_market_opened_at;
+  std::optional<time_point> after_hours_closed_at;
+
+  /**
+   * @brief Returns true if the regular market session opened on this date.
+   */
+  [[nodiscard]] bool is_open() const { return market_opened_at.has_value(); }
+};
+
 // TODO: Introduce a virtual base interface for this class to enable mocking and
 // facilitate unit testing of services that depend on it.
 class api_connection {
 public:
   api_connection();
+
+  /**
+   * @brief Constructs an API connection using a caller-provided TLS
+   * connection.
+   *
+   * @throws std::invalid_argument If @p conn is null.
+   */
+  explicit api_connection(std::unique_ptr<net::connection> conn);
 
   struct get_history_parameters {
     std::string_view period_type = "day";
@@ -52,6 +78,17 @@ public:
   std::vector<Account> get_accounts();
   std::vector<stock::Position>
   get_account_positions(std::string_view account_id);
+
+  /**
+   * @brief Fetches equity market session hours for @p market_date.
+   *
+   * @param market_date Trading date formatted as `YYYY-MM-DD`.
+   *
+   * @throws std::invalid_argument If @p market_date is empty.
+   * @throws std::runtime_error If the API request fails or returns invalid
+   * JSON.
+   */
+  market_hours get_equity_market_hours(std::string_view market_date);
 
   struct order_parameters {
     std::string_view account_id;

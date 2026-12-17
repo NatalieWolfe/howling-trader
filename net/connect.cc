@@ -318,9 +318,15 @@ void websocket::close() {
   }
 }
 
-std::unique_ptr<connection> make_connection(const url& u) {
+std::unique_ptr<connection>
+make_connection(const url& u, std::string_view ca_cert_pem) {
   std::unique_ptr<connection> conn{new connection()};
-  conn->_ssl_context.set_default_verify_paths();
+  if (ca_cert_pem.empty()) {
+    conn->_ssl_context.set_default_verify_paths();
+  } else {
+    conn->_ssl_context.add_certificate_authority(
+        asio::buffer(ca_cert_pem.data(), ca_cert_pem.size()));
+  }
   conn->_ssl_context.set_verify_mode(asio::ssl::verify_peer);
 
   asio::ip::tcp::resolver tcp_resolver(conn->_io_context);

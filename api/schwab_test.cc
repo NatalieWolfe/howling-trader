@@ -5,14 +5,19 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "api/schwab/connect.h"
+#include "api/schwab/oauth.h"
 #include "boost/asio/buffer.hpp"
 #include "boost/asio/io_context.hpp"
 #include "boost/asio/ip/tcp.hpp"
@@ -21,6 +26,7 @@
 #include "boost/beast/core/buffers_to_string.hpp"
 #include "boost/beast/core/error.hpp"
 #include "boost/beast/core/flat_buffer.hpp"
+#include "boost/beast/http.hpp"
 #include "boost/beast/websocket.hpp"
 #include "boost/beast/websocket/ssl.hpp"
 #include "data/candle.pb.h"
@@ -29,7 +35,15 @@
 #include "functional/retry.h"
 #include "net/connect.h"
 #include "net/test_tls_cert.h"
+#include "services/authenticate.h"
+#include "services/authenticate_test_utils.h"
+#include "services/db/schema/auth_token.h"
+#include "services/mock_database.h"
+#include "services/mock_token_refresher.h"
+#include "services/oauth/mock_auth_service.h"
 #include "strings/json.h"
+#include "strings/parse.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "json/json.h"
 
@@ -760,6 +774,573 @@ TEST(
   EXPECT_EQ(received_markets[3].ask_lots(), 0);
   EXPECT_DOUBLE_EQ(received_markets[3].last(), 0.0);
   EXPECT_EQ(received_markets[3].last_lots(), 0);
+}
+
+class fake_schwab_http_server {
+public:
+  fake_schwab_http_server()
+      : _acceptor(_ioc, {asio::ip::make_address("127.0.0.1"), 0}),
+        _ssl_ctx(asio::ssl::context::tlsv12_server) {
+    _port = _acceptor.local_endpoint().port();
+    net::testing::self_signed_cert cert = net::testing::make_self_signed_cert();
+    _ca_cert_pem = cert.cert_pem;
+    _ssl_ctx.use_certificate_chain(asio::buffer(cert.cert_pem));
+    _ssl_ctx.use_private_key(
+        asio::buffer(cert.key_pem), asio::ssl::context::pem);
+  }
+
+  ~fake_schwab_http_server() {
+    _stopped.store(true);
+    beast::error_code ec;
+    _acceptor.cancel(ec);
+    _acceptor.close(ec);
+    asio::ip::tcp::socket wake_socket(_ioc);
+    wake_socket.connect({asio::ip::make_address("127.0.0.1"), _port}, ec);
+    if (_server_thread.joinable()) _server_thread.join();
+  }
+
+  // Starts accepting TLS HTTP/1.1 connections on a background thread.
+  void start() {
+    _server_thread = std::jthread([this]() {
+      while (!_stopped.load()) {
+        beast::error_code ec;
+        asio::ip::tcp::socket socket(_ioc);
+        _acceptor.accept(socket, ec);
+        if (ec || _stopped.load()) return;
+
+        asio::ssl::stream<asio::ip::tcp::socket> stream(
+            std::move(socket), _ssl_ctx);
+        stream.handshake(asio::ssl::stream_base::server, ec);
+        if (ec) continue;
+
+        beast::flat_buffer buffer;
+        while (!_stopped.load()) {
+          beast::http::request<beast::http::string_body> req;
+          beast::http::read(stream, buffer, req, ec);
+          if (ec) break;
+
+          beast::http::response<beast::http::string_body> res;
+          {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _last_target = std::string{req.target()};
+            _last_authorization =
+                std::string{req[beast::http::field::authorization]};
+            res = beast::http::response<beast::http::string_body>{
+                _response_status, req.version()};
+            res.set(beast::http::field::content_type, "application/json");
+            res.keep_alive(req.keep_alive());
+            res.body() = _response_body;
+          }
+          res.prepare_payload();
+          beast::http::write(stream, res, ec);
+          if (ec || !req.keep_alive()) break;
+        }
+        stream.shutdown(ec);
+      }
+    });
+  }
+
+  // Sets the HTTP status and body returned for subsequent requests.
+  void set_response(
+      std::string body, beast::http::status status = beast::http::status::ok) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _response_body = std::move(body);
+    _response_status = status;
+  }
+
+  [[nodiscard]] unsigned short port() const { return _port; }
+  [[nodiscard]] const std::string& ca_cert_pem() const { return _ca_cert_pem; }
+
+  [[nodiscard]] std::string last_target() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _last_target;
+  }
+
+  [[nodiscard]] std::string last_authorization() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _last_authorization;
+  }
+
+private:
+  asio::io_context _ioc;
+  asio::ip::tcp::acceptor _acceptor;
+  asio::ssl::context _ssl_ctx;
+  unsigned short _port = 0;
+  std::string _ca_cert_pem;
+  mutable std::mutex _mutex;
+  std::string _response_body = "{}";
+  beast::http::status _response_status = beast::http::status::ok;
+  std::string _last_target;
+  std::string _last_authorization;
+  std::atomic<bool> _stopped = false;
+  std::jthread _server_thread;
+};
+
+class SchwabMarketHoursTest : public ::testing::Test {
+protected:
+  void SetUp() override {
+    ON_CALL(_db, get_auth_token(::testing::_)).WillByDefault([]() {
+      std::promise<std::optional<storage::auth_token>> p;
+      p.set_value(
+          storage::auth_token{
+              .service_name = "schwab", .refresh_token = "test_refresh_token"});
+      return p.get_future();
+    });
+    auto refresher =
+        std::make_unique<::testing::NiceMock<mock_token_refresher>>();
+    ON_CALL(*refresher, refresh_tokens(::testing::_))
+        .WillByDefault(
+            ::testing::Return(
+                oauth_tokens{
+                    .access_token = "test_bearer_token",
+                    .refresh_token = "test_refresh_token",
+                    .expires_in = 1800}));
+    auto stub = std::make_unique<::testing::NiceMock<mock_auth_service_stub>>();
+    _token_manager = std::make_unique<token_manager>(
+        std::move(stub), _db, std::move(refresher));
+    set_test_token_manager(*_token_manager);
+
+    _server.start();
+    _api = std::make_unique<api_connection>(net::make_connection(
+        {.service = std::to_string(_server.port()),
+         .host = "127.0.0.1",
+         .target = "/"},
+        _server.ca_cert_pem()));
+  }
+
+  void TearDown() override {
+    _api.reset();
+    clear_test_token_manager();
+    _token_manager.reset();
+  }
+
+  // Configures the fake Schwab server response and invokes
+  // `api_connection::get_equity_market_hours`.
+  market_hours fetch_hours(
+      std::string_view market_date,
+      std::string response_body,
+      beast::http::status status = beast::http::status::ok) {
+    _server.set_response(std::move(response_body), status);
+    return _api->get_equity_market_hours(market_date);
+  }
+
+  ::testing::NiceMock<mock_database> _db;
+  std::unique_ptr<token_manager> _token_manager;
+  fake_schwab_http_server _server;
+  std::unique_ptr<api_connection> _api;
+};
+
+TEST_F(SchwabMarketHoursTest, RejectsNullConnection) {
+  EXPECT_THROW((void)api_connection(nullptr), std::invalid_argument);
+}
+
+TEST_F(SchwabMarketHoursTest, ParsesOpenRegularMarketDay) {
+  const market_hours hours = fetch_hours("2026-03-16", R"json({
+    "equity": {
+      "EQ": {
+        "date": "2026-03-16",
+        "marketType": "EQUITY",
+        "product": "EQ",
+        "isOpen": true,
+        "sessionHours": {
+          "preMarket": [
+            {
+              "start": "2026-03-16T07:00:00-04:00",
+              "end": "2026-03-16T09:30:00-04:00"
+            }
+          ],
+          "regularMarket": [
+            {
+              "start": "2026-03-16T09:30:00-04:00",
+              "end": "2026-03-16T16:00:00-04:00"
+            }
+          ],
+          "postMarket": [
+            {
+              "start": "2026-03-16T16:00:00-04:00",
+              "end": "2026-03-16T18:00:00-04:00"
+            },
+            {
+              "start": "2026-03-16T18:00:00-04:00",
+              "end": "2026-03-16T20:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+
+  EXPECT_EQ(
+      _server.last_target(), "/marketdata/v1/markets/equity?date=2026-03-16");
+  EXPECT_EQ(_server.last_authorization(), "Bearer test_bearer_token");
+  EXPECT_EQ(hours.market_date, "2026-03-16");
+  EXPECT_TRUE(hours.is_open());
+  ASSERT_TRUE(hours.pre_market_opened_at.has_value());
+  ASSERT_TRUE(hours.market_opened_at.has_value());
+  ASSERT_TRUE(hours.market_closed_at.has_value());
+  ASSERT_TRUE(hours.after_hours_closed_at.has_value());
+  EXPECT_EQ(*hours.pre_market_opened_at, parse_iso8601("2026-03-16T11:00:00Z"));
+  EXPECT_EQ(*hours.market_opened_at, parse_iso8601("2026-03-16T13:30:00Z"));
+  EXPECT_EQ(*hours.market_closed_at, parse_iso8601("2026-03-16T20:00:00Z"));
+  EXPECT_EQ(
+      *hours.after_hours_closed_at, parse_iso8601("2026-03-17T00:00:00Z"));
+}
+
+TEST_F(SchwabMarketHoursTest, FallsBackFromEqToEquityAndFirstMember) {
+  const market_hours equity_hours = fetch_hours("2026-03-16", R"json({
+    "equity": {
+      "equity": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-16T09:30:00-04:00",
+              "end": "2026-03-16T16:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  EXPECT_TRUE(equity_hours.is_open());
+  ASSERT_TRUE(equity_hours.market_opened_at.has_value());
+  EXPECT_EQ(
+      *equity_hours.market_opened_at, parse_iso8601("2026-03-16T13:30:00Z"));
+
+  const market_hours fallback_hours = fetch_hours("2026-03-16", R"json({
+    "equity": {
+      "EQUITY": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-16T09:30:00-04:00",
+              "end": "2026-03-16T16:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  EXPECT_TRUE(fallback_hours.is_open());
+  ASSERT_TRUE(fallback_hours.market_closed_at.has_value());
+  EXPECT_EQ(
+      *fallback_hours.market_closed_at, parse_iso8601("2026-03-16T20:00:00Z"));
+}
+
+TEST_F(SchwabMarketHoursTest, ParsesEarlyCloseHalfDay) {
+  const market_hours hours = fetch_hours("2026-11-27", R"json({
+    "equity": {
+      "EQ": {
+        "date": "2026-11-27",
+        "isOpen": true,
+        "sessionHours": {
+          "preMarket": [
+            {
+              "start": "2026-11-27T07:00:00-05:00",
+              "end": "2026-11-27T09:30:00-05:00"
+            }
+          ],
+          "regularMarket": [
+            {
+              "start": "2026-11-27T09:30:00-05:00",
+              "end": "2026-11-27T13:00:00-05:00"
+            }
+          ],
+          "postMarket": [
+            {
+              "start": "2026-11-27T13:00:00-05:00",
+              "end": "2026-11-27T17:00:00-05:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+
+  EXPECT_EQ(hours.market_date, "2026-11-27");
+  EXPECT_TRUE(hours.is_open());
+  ASSERT_TRUE(hours.pre_market_opened_at.has_value());
+  ASSERT_TRUE(hours.market_opened_at.has_value());
+  ASSERT_TRUE(hours.market_closed_at.has_value());
+  ASSERT_TRUE(hours.after_hours_closed_at.has_value());
+  EXPECT_EQ(*hours.pre_market_opened_at, parse_iso8601("2026-11-27T12:00:00Z"));
+  EXPECT_EQ(*hours.market_opened_at, parse_iso8601("2026-11-27T14:30:00Z"));
+  EXPECT_EQ(*hours.market_closed_at, parse_iso8601("2026-11-27T18:00:00Z"));
+  EXPECT_EQ(
+      *hours.after_hours_closed_at, parse_iso8601("2026-11-27T22:00:00Z"));
+}
+
+TEST_F(SchwabMarketHoursTest, ParsesClosedHoliday) {
+  const market_hours hours = fetch_hours("2026-12-25", R"json({
+    "equity": {
+      "equity": {
+        "date": "2026-12-25",
+        "marketType": "EQUITY",
+        "product": "equity",
+        "isOpen": false
+      }
+    }
+  })json");
+
+  EXPECT_EQ(hours.market_date, "2026-12-25");
+  EXPECT_FALSE(hours.is_open());
+  EXPECT_FALSE(hours.market_opened_at.has_value());
+  EXPECT_FALSE(hours.market_closed_at.has_value());
+  EXPECT_FALSE(hours.pre_market_opened_at.has_value());
+  EXPECT_FALSE(hours.after_hours_closed_at.has_value());
+}
+
+TEST_F(SchwabMarketHoursTest, AllowsMissingOrEmptyOptionalPreAndPostMarket) {
+  const market_hours hours_missing = fetch_hours("2026-03-16", R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-16T13:30:00Z",
+              "end": "2026-03-16T20:00:00Z"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  EXPECT_TRUE(hours_missing.is_open());
+  EXPECT_TRUE(hours_missing.market_opened_at.has_value());
+  EXPECT_TRUE(hours_missing.market_closed_at.has_value());
+  EXPECT_FALSE(hours_missing.pre_market_opened_at.has_value());
+  EXPECT_FALSE(hours_missing.after_hours_closed_at.has_value());
+
+  const market_hours hours_empty = fetch_hours("2026-03-16", R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "preMarket": [],
+          "regularMarket": [
+            {
+              "start": "2026-03-16T13:30:00Z",
+              "end": "2026-03-16T20:00:00Z"
+            }
+          ],
+          "postMarket": null
+        }
+      }
+    }
+  })json");
+  EXPECT_TRUE(hours_empty.is_open());
+  EXPECT_FALSE(hours_empty.pre_market_opened_at.has_value());
+  EXPECT_FALSE(hours_empty.after_hours_closed_at.has_value());
+}
+
+TEST_F(SchwabMarketHoursTest, ThrowsOnHttpError) {
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({"errors": ["service unavailable"]})json",
+          beast::http::status::internal_server_error),
+      std::runtime_error);
+}
+
+TEST_F(SchwabMarketHoursTest, RejectsInvalidAndMalformedJson) {
+  EXPECT_THROW((void)_api->get_equity_market_hours(""), std::invalid_argument);
+
+  EXPECT_THROW((void)fetch_hours("2026-03-16", "[]"), std::runtime_error);
+  EXPECT_THROW((void)fetch_hours("2026-03-16", "{}"), std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours("2026-03-16", R"({"equity": {}})"), std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16", R"({"equity": {"EQ": {"isOpen": "true"}}})"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16", R"({"equity": {"EQ": {"isOpen": true}}})"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {"regularMarket": []}
+              }
+            }
+          })json"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "regularMarket": [{"start": "2026-03-16T13:30:00Z"}]
+                }
+              }
+            }
+          })json"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "regularMarket": [
+                    {"start": "not-a-timestamp", "end": "2026-03-16T20:00:00Z"}
+                  ]
+                }
+              }
+            }
+          })json"),
+      std::invalid_argument);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "preMarket": "invalid",
+                  "regularMarket": [
+                    {
+                      "start": "2026-03-16T13:30:00Z",
+                      "end": "2026-03-16T20:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          })json"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {
+                  "regularMarket": [
+                    {
+                      "start": "2026-03-16T13:30:00Z",
+                      "end": "2026-03-16T20:00:00Z"
+                    }
+                  ],
+                  "postMarket": [{"start": "2026-03-16T20:00:00Z"}]
+                }
+              }
+            }
+          })json"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours("2026-03-16", R"({"equity": null})"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours("2026-03-16", R"({"equity": {"EQ": null}})"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"({"equity": {"EQ": {"isOpen": true, "sessionHours": null}}})"),
+      std::runtime_error);
+  EXPECT_THROW(
+      (void)fetch_hours(
+          "2026-03-16",
+          R"json({
+            "equity": {
+              "EQ": {
+                "isOpen": true,
+                "sessionHours": {"regularMarket": null}
+              }
+            }
+          })json"),
+      std::runtime_error);
+}
+
+TEST_F(
+    SchwabMarketHoursTest, ParsesClosedWithNullSessionHoursAndDstBoundaries) {
+  const market_hours closed_null_sessions = fetch_hours("2026-03-08", R"json({
+    "equity": {
+      "EQ": {
+        "date": "2026-03-08",
+        "isOpen": false,
+        "sessionHours": null
+      }
+    }
+  })json");
+  EXPECT_FALSE(closed_null_sessions.is_open());
+  EXPECT_FALSE(closed_null_sessions.market_opened_at.has_value());
+  EXPECT_FALSE(closed_null_sessions.market_closed_at.has_value());
+
+  // Friday before spring-forward (2026-03-06, EST -05:00).
+  const market_hours pre_spring = fetch_hours("2026-03-06", R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-06T09:30:00-05:00",
+              "end": "2026-03-06T16:00:00-05:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  EXPECT_EQ(
+      *pre_spring.market_opened_at, parse_iso8601("2026-03-06T14:30:00Z"));
+  EXPECT_EQ(
+      *pre_spring.market_closed_at, parse_iso8601("2026-03-06T21:00:00Z"));
+
+  // Monday after spring-forward (2026-03-09, EDT -04:00).
+  const market_hours post_spring = fetch_hours("2026-03-09", R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-03-09T09:30:00-04:00",
+              "end": "2026-03-09T16:00:00-04:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  EXPECT_EQ(
+      *post_spring.market_opened_at, parse_iso8601("2026-03-09T13:30:00Z"));
+  EXPECT_EQ(
+      *post_spring.market_closed_at, parse_iso8601("2026-03-09T20:00:00Z"));
+
+  // Monday after fall-back (2026-11-02, EST -05:00).
+  const market_hours post_fall = fetch_hours("2026-11-02", R"json({
+    "equity": {
+      "EQ": {
+        "isOpen": true,
+        "sessionHours": {
+          "regularMarket": [
+            {
+              "start": "2026-11-02T09:30:00-05:00",
+              "end": "2026-11-02T16:00:00-05:00"
+            }
+          ]
+        }
+      }
+    }
+  })json");
+  EXPECT_EQ(*post_fall.market_opened_at, parse_iso8601("2026-11-02T14:30:00Z"));
+  EXPECT_EQ(*post_fall.market_closed_at, parse_iso8601("2026-11-02T21:00:00Z"));
 }
 
 } // namespace

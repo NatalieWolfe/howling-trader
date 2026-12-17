@@ -274,10 +274,79 @@ Json::Value make_order(
   return body;
 }
 
+// Parses a Schwab `/marketdata/v1/markets/equity` JSON payload into
+// `market_hours`.
+market_hours parse_equity_market_hours_json(
+    const Json::Value& root, std::string_view market_date) {
+  check_json(root.isObject());
+  const Json::Value* equity = root.find("equity");
+  check_json(equity && equity->isObject() && !equity->empty());
+
+  const Json::Value* entry = equity->find("EQ");
+  if (entry == nullptr) entry = equity->find("equity");
+  if (entry == nullptr) entry = &(*equity->begin());
+  check_json(entry != nullptr && entry->isObject());
+
+  const Json::Value* is_open = entry->find("isOpen");
+  check_json(is_open && is_open->isBool());
+
+  market_hours hours{
+      .market_date = std::string{market_date},
+  };
+  if (!is_open->asBool()) return hours;
+
+  const Json::Value* session_hours = entry->find("sessionHours");
+  check_json(session_hours && session_hours->isObject());
+
+  const Json::Value* regular_market = session_hours->find("regularMarket");
+  check_json(
+      regular_market && regular_market->isArray() && !regular_market->empty());
+  const Json::Value& regular = (*regular_market)[0];
+  check_json(regular.isObject());
+
+  const Json::Value* regular_start = regular.find("start");
+  const Json::Value* regular_end = regular.find("end");
+  check_json(regular_start && regular_start->isString());
+  check_json(regular_end && regular_end->isString());
+  hours.market_opened_at = parse_iso8601(regular_start->asString());
+  hours.market_closed_at = parse_iso8601(regular_end->asString());
+
+  if (const Json::Value* pre_market = session_hours->find("preMarket");
+      pre_market != nullptr && !pre_market->isNull()) {
+    check_json(pre_market->isArray());
+    if (!pre_market->empty()) {
+      const Json::Value& pre = (*pre_market)[0];
+      check_json(pre.isObject());
+      const Json::Value* pre_start = pre.find("start");
+      check_json(pre_start && pre_start->isString());
+      hours.pre_market_opened_at = parse_iso8601(pre_start->asString());
+    }
+  }
+
+  if (const Json::Value* post_market = session_hours->find("postMarket");
+      post_market != nullptr && !post_market->isNull()) {
+    check_json(post_market->isArray());
+    if (!post_market->empty()) {
+      const Json::Value& post = (*post_market)[post_market->size() - 1];
+      check_json(post.isObject());
+      const Json::Value* post_end = post.find("end");
+      check_json(post_end && post_end->isString());
+      hours.after_hours_closed_at = parse_iso8601(post_end->asString());
+    }
+  }
+
+  return hours;
+}
+
 } // namespace
 
 api_connection::api_connection()
     : _conn{net::make_connection(make_net_url("/"))} {}
+
+api_connection::api_connection(std::unique_ptr<net::connection> conn)
+    : _conn{std::move(conn)} {
+  if (!_conn) throw std::invalid_argument("Connection must not be null.");
+}
 
 // MARK: get_history
 
@@ -399,6 +468,24 @@ api_connection::get_account_positions(std::string_view account_id) {
   }
 
   return positions;
+}
+
+// MARK: get_equity_market_hours
+
+market_hours
+api_connection::get_equity_market_hours(std::string_view market_date) {
+  if (market_date.empty()) {
+    throw std::invalid_argument("market_date must not be empty.");
+  }
+
+  urls::url url;
+  url.set_path("/marketdata/v1/markets/equity");
+  url.params().append({"date", market_date});
+  net::url target_url = make_net_url(std::string{url.encoded_target()});
+  std::string bearer_token = token_manager::get_instance().get_bearer_token();
+
+  Json::Value root = send_request(_conn, bearer_token, target_url);
+  return parse_equity_market_hours_json(root, market_date);
 }
 
 void api_connection::place_buy(const order_parameters& params) {
