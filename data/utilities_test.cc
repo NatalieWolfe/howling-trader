@@ -1,5 +1,6 @@
 #include "data/utilities.h"
 
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -18,9 +19,7 @@ using ::testing::Not;
 
 // Returns every non-unspecified trading symbol in descriptor order.
 std::vector<Symbol> expected_all_symbols() {
-  std::vector<Symbol> expected;
-  expected.append_range(list_stock_symbols());
-  return expected;
+  return list_stock_symbols() | std::ranges::to<std::vector>();
 }
 
 TEST(StockFlagTest, ParsesAllUpperCase) {

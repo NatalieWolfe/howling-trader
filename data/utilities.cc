@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <generator>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -34,8 +35,7 @@ bool AbslParseFlag(
     absl::string_view text, std::vector<Symbol>* symbols, std::string* error) {
   std::string_view trimmed = trim(text);
   if (to_upper(trimmed) == "ALL") {
-    symbols->clear();
-    symbols->append_range(list_stock_symbols());
+    *symbols = list_stock_symbols() | std::ranges::to<std::vector>();
     return true;
   }
 
