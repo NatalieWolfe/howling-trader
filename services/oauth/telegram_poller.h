@@ -21,8 +21,8 @@ struct telegram_poller_options {
 };
 
 /**
- * @brief Outbound Telegram Bot API long poller that handles `/help` and
- * `/refresh` commands.
+ * @brief Outbound Telegram Bot API long poller that handles incoming bot
+ * commands.
  */
 class telegram_poller {
 public:

@@ -70,26 +70,24 @@ constexpr std::chrono::seconds MAX_RETRY_BACKOFF{30};
 // string_view if not a valid command.
 std::string_view parse_command(std::string_view raw_text) {
   const std::string_view text = trim(raw_text);
-  if (text.size() < 2 || text.front() != '/') return {};
+  if (text.size() < 2 || text.front() != '/') return "";
 
-  std::size_t token_end = 0;
-  while (token_end < text.size() &&
-         !std::isspace(static_cast<unsigned char>(text[token_end]))) {
-    ++token_end;
-  }
-  const std::string_view token = text.substr(0, token_end);
+  // Isolate the leading command token before any trailing arguments.
+  const auto token_end = std::ranges::find_if(
+      text, [](unsigned char ch) { return std::isspace(ch) != 0; });
+  const std::string_view token{text.begin(), token_end};
   const std::size_t at_pos = token.find('@');
   const std::string_view command =
       at_pos == std::string_view::npos ? token : token.substr(0, at_pos);
-  if (command.size() < 2) return {};
+  if (command.size() < 2) return "";
 
   // Group-chat bot mention form, e.g. "/refresh@howling_bot" or
   // "/help@howling_bot now". Telegram usernames allow [A-Za-z0-9_].
   if (at_pos != std::string_view::npos) {
     const std::string_view bot_name = token.substr(at_pos + 1);
-    if (bot_name.empty()) return {};
+    if (bot_name.empty()) return "";
     for (unsigned char ch : bot_name) {
-      if (!std::isalnum(ch) && ch != '_') return {};
+      if (!std::isalnum(ch) && ch != '_') return "";
     }
   }
   return command;
@@ -433,19 +431,15 @@ void telegram_poller::_process_updates(const Json::Value& updates) {
 
     const std::string text = message["text"].asString();
     const std::string_view command = parse_command(text);
-    if (command == "/refresh") {
-      try {
+    try {
+      if (command == "/refresh") {
         _handle_refresh_command();
-      } catch (const std::exception& e) {
-        LOG(ERROR) << "Failed to handle Telegram /refresh command: "
-                   << e.what();
-      }
-    } else if (command == "/help") {
-      try {
+      } else if (command == "/help") {
         _handle_help_command();
-      } catch (const std::exception& e) {
-        LOG(ERROR) << "Failed to handle Telegram /help command: " << e.what();
       }
+    } catch (const std::exception& e) {
+      LOG(ERROR) << "Failed to handle Telegram " << command
+                 << " command: " << e.what();
     }
   }
 }
