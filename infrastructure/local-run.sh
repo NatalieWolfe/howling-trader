@@ -9,5 +9,9 @@ else
   cd "${SCRIPT_DIR}"
 fi
 
+# Run OpenBao as the host user so bind-mounted data and keys stay writable.
+export BAO_UID="${BAO_UID:-$(id -u)}"
+export BAO_GID="${BAO_GID:-$(id -g)}"
+
 # Execute docker compose run, forwarding any additional command-line arguments.
 exec docker compose -f docker-compose.yml run --rm "$@"

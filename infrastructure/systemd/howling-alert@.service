@@ -1,0 +1,7 @@
+[Unit]
+Description=Howling Trader failure alert for %i
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/work/howling-trader/infrastructure
+ExecStart=/bin/bash %h/work/howling-trader/infrastructure/systemd/send-telegram-alert.sh %i
