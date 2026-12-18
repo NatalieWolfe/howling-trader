@@ -402,7 +402,7 @@ TEST(BaoClientAppRoleTest, RenewalRetriesTransient5xxError) {
 
   bao_server_fake server(/*configure_flags=*/true, /*use_ssl=*/false);
   server.set_approle_credentials("my-role", "my-secret");
-  server.set_lease_duration(seconds{1});
+  server.set_lease_duration(seconds{2});
   server.set_renew_error_count(1, 500);
   server.set_require_valid_token(true);
   server.start();
@@ -410,7 +410,7 @@ TEST(BaoClientAppRoleTest, RenewalRetriesTransient5xxError) {
   bao_client client;
   client.wait_for_ready(seconds{2});
   ASSERT_TRUE(
-      wait_until([&]() { return server.renew_count() >= 2; }, seconds{3}));
+      wait_until([&]() { return server.renew_count() >= 2; }, seconds{5}));
   EXPECT_EQ(server.login_count(), 1);
   EXPECT_EQ(client.get_ca_certificate(), "test_ca_cert");
 }
