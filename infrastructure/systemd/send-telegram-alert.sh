@@ -18,12 +18,13 @@ load_telegram_credentials() {
     TELEGRAM_CHAT_ID="$(read_env_var "TELEGRAM_CHAT_ID" "${ENV_FILE}")"
   fi
   if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
-    echo "ERROR: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required in ${ENV_FILE}." >&2
+    echo "ERROR: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required in" \
+      "${ENV_FILE}." >&2
     exit 1
   fi
 }
 
-# Builds the failure alert body with recent journald logs, capped at Telegram's 4096-char limit.
+# Builds the failure alert body with recent journald logs (max 4096 chars).
 build_alert_message() {
   local host_name logs header full_text prefix remaining
   host_name="$(hostname 2>/dev/null || echo "unknown-host")"
@@ -36,7 +37,7 @@ build_alert_message() {
     full_text="${header}"$'\n\n'"(no journalctl output available)"
   fi
 
-  # Keep the header and tail of the logs when the message exceeds 4096 characters.
+  # Keep the header and tail of logs when the message exceeds 4096 chars.
   if [ "${#full_text}" -gt 4096 ]; then
     prefix="${header}"$'\n\n...\n'
     remaining=$((4096 - ${#prefix}))
@@ -50,19 +51,26 @@ build_alert_message() {
   fi
 }
 
-# Posts MESSAGE to the Telegram Bot API while keeping the bot token out of process arguments.
+# Posts MESSAGE to Telegram while keeping the bot token out of process args.
 send_telegram_message() {
   local payload
   if command -v jq >/dev/null 2>&1; then
-    payload="$(jq -n --arg chat_id "${TELEGRAM_CHAT_ID}" --arg text "${MESSAGE}" \
-      '{chat_id: $chat_id, text: $text}')"
+    payload="$(
+      jq -n --arg chat_id "${TELEGRAM_CHAT_ID}" --arg text "${MESSAGE}" \
+        '{chat_id: $chat_id, text: $text}'
+    )"
   else
-    payload="$(python3 -c 'import json, sys; print(json.dumps({"chat_id": sys.argv[1], "text": sys.argv[2]}))' \
-      "${TELEGRAM_CHAT_ID}" "${MESSAGE}")"
+    local py_cmd='import json, sys
+print(json.dumps({"chat_id": sys.argv[1], "text": sys.argv[2]}))'
+    payload="$(
+      python3 -c "${py_cmd}" "${TELEGRAM_CHAT_ID}" "${MESSAGE}"
+    )"
   fi
 
-  if ! printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "${TELEGRAM_BOT_TOKEN}" \
-      | curl -fsS -o /dev/null -K - -H "Content-Type: application/json" -d "${payload}" 2>/dev/null; then
+  if ! printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' \
+        "${TELEGRAM_BOT_TOKEN}" \
+      | curl -fsS -o /dev/null -K - \
+        -H "Content-Type: application/json" -d "${payload}" 2>/dev/null; then
     echo "ERROR: Failed to send Telegram failure alert for ${UNIT_NAME}." >&2
     exit 1
   fi
