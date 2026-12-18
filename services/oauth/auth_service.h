@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
@@ -8,6 +10,11 @@
 #include "services/oauth/proto/auth_service.pb.h"
 
 namespace howling {
+
+/**
+ * @brief Generates an 8-character URL-safe random notice token for OAuth state.
+ */
+[[nodiscard]] std::string generate_notice_token();
 
 class auth_service final : public AuthService::Service {
 public:

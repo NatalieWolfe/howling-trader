@@ -23,6 +23,12 @@ using ::std::chrono::system_clock;
 
 constexpr std::chrono::minutes NOTIFICATION_COOLING_PERIOD{15};
 
+bool should_notify_again(system_clock::time_point last_notified_at) {
+  return system_clock::now() - last_notified_at > NOTIFICATION_COOLING_PERIOD;
+}
+
+} // namespace
+
 std::string generate_notice_token() {
   std::random_device rand;
   union {
@@ -35,12 +41,6 @@ std::string generate_notice_token() {
   return absl::WebSafeBase64Escape(std::string_view{data.chars, 8})
       .substr(0, 8);
 }
-
-bool should_notify_again(system_clock::time_point last_notified_at) {
-  return system_clock::now() - last_notified_at > NOTIFICATION_COOLING_PERIOD;
-}
-
-} // namespace
 
 grpc::Status auth_service::RequestLogin(
     grpc::ServerContext* context,

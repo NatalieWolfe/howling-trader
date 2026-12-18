@@ -26,6 +26,9 @@ struct oauth_server_options {
 
   // Optional callback invoked once both HTTP and gRPC servers are listening.
   std::function<void(int grpc_port, std::uint16_t http_port)> on_ready = {};
+
+  // Enables background Telegram getUpdates long polling for /refresh.
+  bool enable_telegram_polling = false;
 };
 
 /**
