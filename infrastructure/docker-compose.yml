@@ -79,8 +79,11 @@ services:
         condition: service_healthy
       schema_upgrade:
         condition: service_completed_successfully
+    environment:
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
     volumes:
       - ./secrets/bao/roles/auth_service:/run/bao:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
     healthcheck:
       test: ["CMD", "/bin/bash", "-c", "</dev/tcp/127.0.0.1/8080"]
       interval: 5s
@@ -145,8 +148,11 @@ services:
         condition: service_healthy
       schema_upgrade:
         condition: service_completed_successfully
+    environment:
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
     volumes:
       - ./secrets/bao/roles/auth_refresh:/run/bao:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
     command:
       - "--database=postgres"
       - "--pg_host=postgres"
@@ -173,8 +179,11 @@ services:
         condition: service_healthy
       schema_upgrade:
         condition: service_completed_successfully
+    environment:
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
     volumes:
       - ./secrets/bao/roles/executor:/run/bao:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
     command:
       - "--stocks=${TRADER_STOCKS:-NVDA}"
       - "--analyzer=${TRADER_ANALYZER:-howling}"
