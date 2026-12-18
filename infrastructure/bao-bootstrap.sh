@@ -145,7 +145,12 @@ configure_secret_engines() {
     bao_exec secrets enable pki >/dev/null
   fi
   bao_exec secrets tune -max-lease-ttl=87600h pki >/dev/null
-  if ! curl -fsS "http://127.0.0.1:8200/v1/pki/ca/pem" >/dev/null 2>&1; then
+  # Generate the internal root CA if none exists yet (unconfigured returns 204).
+  local ca_pem
+  ca_pem="$(
+    curl -fsS "http://127.0.0.1:8200/v1/pki/ca/pem" 2>/dev/null || true
+  )"
+  if [[ "${ca_pem}" != *"BEGIN CERTIFICATE"* ]]; then
     bao_exec write pki/root/generate/internal \
       common_name="howling.local" ttl=87600h >/dev/null
   fi
