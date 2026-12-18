@@ -39,7 +39,7 @@ services:
 
   schema_upgrade:
     image: howling-schema-upgrade:latest
-    restart: "no"
+    restart: no
     depends_on:
       postgres:
         condition: service_healthy
@@ -136,7 +136,7 @@ services:
     image: howling-auth-refresh:latest
     profiles:
       - auth_refresh
-    restart: "no"
+    restart: no
     depends_on:
       postgres:
         condition: service_healthy
@@ -164,7 +164,7 @@ services:
     image: howling-execute:latest
     profiles:
       - executor
-    restart: "no"
+    restart: no
     depends_on:
       postgres:
         condition: service_healthy
