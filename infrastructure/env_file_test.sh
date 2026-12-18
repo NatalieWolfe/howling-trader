@@ -38,10 +38,14 @@ printf '%s\n' \
 # Test read_env_var without mutating the environment.
 assert_eq "hello" "$(read_env_var PLAIN "${ENV_FILE}")" "read plain"
 assert_eq "world" "$(read_env_var EXPORTED "${ENV_FILE}")" "read export"
-assert_eq "value with spaces" "$(read_env_var DOUBLE_QUOTED "${ENV_FILE}")" "read double quotes"
-assert_eq 'literal $not_expanded' "$(read_env_var SINGLE_QUOTED "${ENV_FILE}")" "read single quotes"
-assert_eq "\"keep-quotes'" "$(read_env_var MISMATCHED "${ENV_FILE}")" "read mismatched quotes"
-assert_eq "second" "$(read_env_var DUPLICATE "${ENV_FILE}")" "read last duplicate"
+assert_eq "value with spaces" \
+  "$(read_env_var DOUBLE_QUOTED "${ENV_FILE}")" "read double quotes"
+assert_eq 'literal $not_expanded' \
+  "$(read_env_var SINGLE_QUOTED "${ENV_FILE}")" "read single quotes"
+assert_eq "\"keep-quotes'" \
+  "$(read_env_var MISMATCHED "${ENV_FILE}")" "read mismatched quotes"
+assert_eq "second" \
+  "$(read_env_var DUPLICATE "${ENV_FILE}")" "read last duplicate"
 assert_eq "crlf_val" "$(read_env_var CRLF_KEY "${ENV_FILE}")" "read crlf"
 assert_eq "" "$(read_env_var MISSING "${ENV_FILE}")" "read missing"
 assert_eq "" "${PLAIN:-}" "read_env_var does not export"

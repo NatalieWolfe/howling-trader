@@ -13,7 +13,8 @@ _parse_env_line() {
   # Strip a trailing CR from CRLF-formatted files.
   line="${line%$'\r'}"
   # Skip blank lines and comment lines (with optional leading whitespace).
-  if [[ "${line}" =~ ^[[:space:]]*# ]] || [[ "${line}" =~ ^[[:space:]]*$ ]]; then
+  if [[ "${line}" =~ ^[[:space:]]*# ]] || \
+     [[ "${line}" =~ ^[[:space:]]*$ ]]; then
     return 1
   fi
   line="${line#"${line%%[![:space:]]*}"}"
