@@ -21,7 +21,7 @@ struct telegram_poller_options {
 };
 
 /**
- * @brief Outbound Telegram Bot API long poller that handles `/refresh`
+ * @brief Outbound Telegram Bot API long poller that handles incoming bot
  * commands.
  */
 class telegram_poller {
@@ -39,8 +39,11 @@ private:
   // Executes a single long-poll `getUpdates` request and dispatches results.
   void _poll_once(const cancellation& cancel);
 
-  // Advances `_next_offset` and handles authorized `/refresh` commands.
+  // Advances `_next_offset` and dispatches authorized bot commands.
   void _process_updates(const Json::Value& updates);
+
+  // Sends the list of supported Telegram bot commands.
+  void _handle_help_command();
 
   // Generates a fresh notice token, persists it, and sends the Schwab OAuth URL
   // to Telegram.
