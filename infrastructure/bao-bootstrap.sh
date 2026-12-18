@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Change to the workspace infrastructure directory so relative paths match docker-compose.yml.
+# Change to the infrastructure directory so relative paths match compose.
 if [ -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]; then
   cd "${BUILD_WORKSPACE_DIRECTORY}/infrastructure"
 else
@@ -9,17 +9,18 @@ else
   cd "${SCRIPT_DIR}"
 fi
 
-# Load shared .env parsing helpers and populate unset secrets from infrastructure/.env.
+# Load shared .env helpers and populate unset secrets from infrastructure/.env.
 source "./env-file.sh"
 load_env_file ".env"
 
 # Verify required credentials are available before bootstrapping OpenBao.
-: "${SCHWAB_API_KEY:?SCHWAB_API_KEY is required (set in environment or infrastructure/.env)}"
-: "${SCHWAB_API_SECRET:?SCHWAB_API_SECRET is required (set in environment or infrastructure/.env)}"
-: "${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required (set in environment or infrastructure/.env)}"
-: "${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is required (set in environment or infrastructure/.env)}"
+ENV_HINT="set in environment or infrastructure/.env"
+: "${SCHWAB_API_KEY:?SCHWAB_API_KEY is required (${ENV_HINT})}"
+: "${SCHWAB_API_SECRET:?SCHWAB_API_SECRET is required (${ENV_HINT})}"
+: "${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required (${ENV_HINT})}"
+: "${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is required (${ENV_HINT})}"
 
-# Run the OpenBao container as the host user so bind-mounted data and keys stay writable.
+# Run OpenBao as the host user so bind-mounted data and keys stay writable.
 export BAO_UID="${BAO_UID:-$(id -u)}"
 export BAO_GID="${BAO_GID:-$(id -g)}"
 
@@ -27,16 +28,18 @@ ROOT_TOKEN="${BAO_ROOT_TOKEN:-}"
 
 # Runs a bao CLI command inside the OpenBao container using the root token.
 bao_exec() {
-  docker compose -f docker-compose.yml exec -T -e BAO_TOKEN="${ROOT_TOKEN}" bao bao "$@"
+  docker compose -f docker-compose.yml exec -T \
+    -e BAO_TOKEN="${ROOT_TOKEN}" bao bao "$@"
 }
 
-# Creates restricted OpenBao host directories and generates the static auto-unseal key once.
+# Creates restricted OpenBao directories and generates the static unseal key.
 prepare_directories_and_unseal_key() {
   mkdir -p secrets/bao/data secrets/bao/unseal secrets/bao/roles
-  chmod 0700 secrets secrets/bao secrets/bao/data secrets/bao/unseal secrets/bao/roles
+  chmod 0700 \
+    secrets secrets/bao secrets/bao/data secrets/bao/unseal secrets/bao/roles
 
   local static_key_file="secrets/bao/unseal/static.key"
-  # Generate a 32-byte static auto-unseal key if one does not already exist.
+  # OpenBao static seal requires an exact 32-byte AES-256-GCM key.
   if [ ! -s "${static_key_file}" ]; then
     (
       umask 077
@@ -47,48 +50,56 @@ prepare_directories_and_unseal_key() {
   chmod 0600 "${static_key_file}"
 }
 
-# Starts the OpenBao container and waits up to 60s for its HTTP API to accept requests.
+# Starts OpenBao and waits up to 60s for its HTTP API to accept requests.
 start_and_wait_for_bao() {
   docker compose -f docker-compose.yml up -d bao
 
+  local health_url="http://127.0.0.1:8200/v1/sys/health"
   local bao_reachable=0
   for _ in $(seq 1 60); do
-    if curl -fsS "http://127.0.0.1:8200/v1/sys/health?uninitcode=200&sealedcode=200" >/dev/null 2>&1; then
+    if curl -fsS "${health_url}?uninitcode=200&sealedcode=200" \
+        >/dev/null 2>&1; then
       bao_reachable=1
       break
     fi
     sleep 1
   done
   if [ "${bao_reachable}" -ne 1 ]; then
-    echo "ERROR: OpenBao did not become reachable on http://127.0.0.1:8200." >&2
+    echo "ERROR: OpenBao did not become reachable on http://127.0.0.1:8200." \
+      >&2
     exit 1
   fi
 }
 
-# Initializes persistent OpenBao on first run, loads the root token, and waits for auto-unseal.
+# Initializes persistent OpenBao on first run, loads ROOT_TOKEN, and waits
+# until auto-unseal completes.
 initialize_and_unseal_bao() {
   local init_file="secrets/bao/init.json"
   local initialized
-  initialized="$(curl -fsS "http://127.0.0.1:8200/v1/sys/init" | jq -r '.initialized')"
-  # Initialize OpenBao and save recovery/root credentials atomically if uninitialized.
+  initialized="$(
+    curl -fsS "http://127.0.0.1:8200/v1/sys/init" | jq -r '.initialized'
+  )"
+  # Initialize OpenBao and save recovery/root credentials if uninitialized.
   if [ "${initialized}" != "true" ]; then
     echo "Initializing persistent OpenBao instance..."
     (
       umask 077
       docker compose -f docker-compose.yml exec -T bao \
-        bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json \
+        bao operator init \
+        -recovery-shares=1 -recovery-threshold=1 -format=json \
         > "${init_file}.tmp"
       mv "${init_file}.tmp" "${init_file}"
     )
     chmod 0600 "${init_file}"
   fi
 
-  # Fall back to the saved root token from init.json when BAO_ROOT_TOKEN is unset.
+  # Fall back to the saved root token from init.json if BAO_ROOT_TOKEN is unset.
   if [ -z "${ROOT_TOKEN}" ] && [ -f "${init_file}" ]; then
     ROOT_TOKEN="$(jq -r '.root_token // empty' "${init_file}")"
   fi
   if [ -z "${ROOT_TOKEN}" ]; then
-    echo "ERROR: OpenBao root token not found (set BAO_ROOT_TOKEN or ensure ${init_file} exists)." >&2
+    echo "ERROR: OpenBao root token not found (set BAO_ROOT_TOKEN or ensure" \
+      "${init_file} exists)." >&2
     exit 1
   fi
 
@@ -107,7 +118,7 @@ initialize_and_unseal_bao() {
   fi
 }
 
-# Enables required secret engines (KV v2, Transit, PKI) and AppRole auth idempotently.
+# Enables KV v2, Transit, PKI, and AppRole auth idempotently.
 configure_secret_engines() {
   local secrets_list auth_list
   secrets_list="$(bao_exec secrets list -format=json)"
@@ -135,9 +146,11 @@ configure_secret_engines() {
   fi
   bao_exec secrets tune -max-lease-ttl=87600h pki >/dev/null
   if ! curl -fsS "http://127.0.0.1:8200/v1/pki/ca/pem" >/dev/null 2>&1; then
-    bao_exec write pki/root/generate/internal common_name="howling.local" ttl=87600h >/dev/null
+    bao_exec write pki/root/generate/internal \
+      common_name="howling.local" ttl=87600h >/dev/null
   fi
-  bao_exec write pki/roles/howling-node-role allow_any_name=true max_ttl="720h" >/dev/null
+  bao_exec write pki/roles/howling-node-role \
+    allow_any_name=true max_ttl="720h" >/dev/null
 
   # Enable AppRole authentication for per-service non-root login.
   auth_list="$(bao_exec auth list -format=json)"
@@ -149,9 +162,11 @@ configure_secret_engines() {
 # Writes Schwab, Telegram, and Postgres credentials into OpenBao KV v2.
 seed_kv_secrets() {
   jq -n --arg k "${SCHWAB_API_KEY}" --arg s "${SCHWAB_API_SECRET}" \
-    '{api_key: $k, api_secret: $s}' | bao_exec kv put secret/howling/prod/schwab - >/dev/null
+    '{api_key: $k, api_secret: $s}' \
+    | bao_exec kv put secret/howling/prod/schwab - >/dev/null
   jq -n --arg t "${TELEGRAM_BOT_TOKEN}" --arg c "${TELEGRAM_CHAT_ID}" \
-    '{token: $t, chat_id: $c}' | bao_exec kv put secret/howling/prod/telegram - >/dev/null
+    '{token: $t, chat_id: $c}' \
+    | bao_exec kv put secret/howling/prod/telegram - >/dev/null
   jq -n '{username: "postgres", password: "password"}' \
     | bao_exec kv put secret/howling/prod/database - >/dev/null
   jq -n '{username: "postgres", password: "password"}' \
@@ -242,12 +257,19 @@ path "pki/issue/howling-node-role" {
 EOF
 }
 
-# Creates AppRole roles and writes verified role_id/secret_id files for each service.
+# Creates AppRole roles and writes verified role_id/secret_id files.
 provision_approle_credentials() {
   local svc role_dir role_id_file secret_id_file needs_creds
   local existing_role_id existing_secret_id login_payload
+  local services=(
+    schema_upgrade
+    auth_service
+    auth_refresh
+    executor
+    simulation_service
+  )
 
-  for svc in schema_upgrade auth_service auth_refresh executor simulation_service; do
+  for svc in "${services[@]}"; do
     bao_exec write "auth/approle/role/${svc}" \
       token_policies="${svc}" \
       token_ttl="1h" \
@@ -261,7 +283,7 @@ provision_approle_credentials() {
     role_id_file="${role_dir}/role_id"
     secret_id_file="${role_dir}/secret_id"
 
-    # Re-issue credentials only if the files are missing, empty, or rejected by OpenBao.
+    # Re-issue credentials if files are missing, empty, or rejected by OpenBao.
     needs_creds=0
     if [ ! -s "${role_id_file}" ] || [ ! -s "${secret_id_file}" ]; then
       needs_creds=1
@@ -271,7 +293,10 @@ provision_approle_credentials() {
       if [ -z "${existing_role_id}" ] || [ -z "${existing_secret_id}" ]; then
         needs_creds=1
       else
-        login_payload="$(jq -n --arg r "${existing_role_id}" --arg s "${existing_secret_id}" '{role_id: $r, secret_id: $s}')"
+        login_payload="$(
+          jq -n --arg r "${existing_role_id}" --arg s "${existing_secret_id}" \
+            '{role_id: $r, secret_id: $s}'
+        )"
         if ! curl -fsS -X POST "http://127.0.0.1:8200/v1/auth/approle/login" \
             -H "Content-Type: application/json" \
             -d "${login_payload}" >/dev/null 2>&1; then
@@ -284,9 +309,11 @@ provision_approle_credentials() {
     if [ "${needs_creds}" -eq 1 ]; then
       (
         umask 077
-        bao_exec read -field=role_id "auth/approle/role/${svc}/role-id" > "${role_id_file}.tmp"
+        bao_exec read -field=role_id "auth/approle/role/${svc}/role-id" \
+          > "${role_id_file}.tmp"
         mv "${role_id_file}.tmp" "${role_id_file}"
-        bao_exec write -f -field=secret_id "auth/approle/role/${svc}/secret-id" > "${secret_id_file}.tmp"
+        bao_exec write -f -field=secret_id \
+          "auth/approle/role/${svc}/secret-id" > "${secret_id_file}.tmp"
         mv "${secret_id_file}.tmp" "${secret_id_file}"
       )
       chmod 0600 "${role_id_file}" "${secret_id_file}"
