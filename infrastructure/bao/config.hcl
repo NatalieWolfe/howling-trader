@@ -1,8 +1,10 @@
-ui            = false
-disable_mlock = true
+ui           = false
+api_addr     = "http://127.0.0.1:8200"
+cluster_addr = "http://127.0.0.1:8201"
 
-storage "file" {
-  path = "/openbao/file"
+storage "raft" {
+  path    = "/openbao/file"
+  node_id = "howling-1"
 }
 
 listener "tcp" {

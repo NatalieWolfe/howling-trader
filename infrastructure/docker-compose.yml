@@ -21,10 +21,11 @@ services:
     image: openbao/openbao:latest
     restart: unless-stopped
     user: "${BAO_UID:-1000}:${BAO_GID:-1000}"
-    command: server -config=/openbao/config/config.hcl
+    command: bao server -config=/openbao/config/config.hcl
     environment:
       BAO_ADDR: http://127.0.0.1:8200
       VAULT_ADDR: http://127.0.0.1:8200
+      SKIP_CHOWN: "true"
     ports:
       - "8200:8200"
     volumes:
