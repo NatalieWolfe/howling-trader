@@ -252,6 +252,10 @@ Keep a blank comment line between blocks of tags.
  */
 ```
 
+For private member functions and internal anonymous-namespace helpers, add at
+least a brief one-line `//` comment describing what the helper does (including
+any locking preconditions); full Doxygen blocks are not required.
+
 ## Single-line Blocks
 Simple if/for/while statements may be written on a single line without braces if
 they are short and clear. Single-line bodies that fit on the same line as their
