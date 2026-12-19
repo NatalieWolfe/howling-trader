@@ -51,6 +51,22 @@ class my_class {
 };
 ```
 
+## Market Time Naming
+Time functions and variables that operate in the market's timezone should use
+`market` in their name rather than a timezone abbreviation such as `_et` or
+`et`. Market dates and times are implicitly in the market's timezone.
+
+**Good:**
+```cpp
+double current_market_hour(const trading_state& data);
+system_clock::time_point make_market_time(int hour, int minute);
+```
+**Bad:**
+```cpp
+double current_hour_et(const trading_state& data);
+system_clock::time_point make_et_time(int hour_et, int minute_et);
+```
+
 ## Capital Snake Case
 Global constants and enum values must use `CAPITAL_SNAKE_CASE`.
 
