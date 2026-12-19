@@ -13,6 +13,7 @@
 #include "data/analyzers/logical/filter.h"
 #include "data/analyzers/logical/logical_utils.h"
 #include "data/analyzers/logical/priority.h"
+#include "data/analyzers/logical/weighted_vote.h"
 #include "data/analyzers/logical/window.h"
 #include "data/trade.pb.h"
 
@@ -98,9 +99,31 @@ std::unique_ptr<analyzer> load_logical_analyzer(
       };
       return std::make_unique<consensus_analyzer>(std::move(children), options);
     }
-    case Analyzer::Logical::kWeightedVote:
-      throw std::logic_error(
-          "Logical WeightedVote analyzer is not yet implemented.");
+    case Analyzer::Logical::kWeightedVote: {
+      const Analyzer::Logical::WeightedVote& vote = config.weighted_vote();
+      std::vector<weighted_vote_entry> entries;
+      entries.reserve(static_cast<std::size_t>(vote.entries_size()));
+      for (const Analyzer::Logical::WeightedVote::Entry& entry_proto :
+           vote.entries()) {
+        if (!entry_proto.has_analyzer()) {
+          throw std::invalid_argument(
+              "Logical WeightedVote entry requires an analyzer.");
+        }
+        entries.push_back(
+            {.child = load_child(entry_proto.analyzer()),
+             .weight = entry_proto.weight()});
+      }
+      weighted_vote_options options;
+      if (vote.has_buy_threshold()) {
+        options.buy_threshold = vote.buy_threshold();
+      }
+      if (vote.has_sell_threshold()) {
+        options.sell_threshold = vote.sell_threshold();
+      }
+      options.hold_dampens = vote.hold_dampens();
+      return std::make_unique<weighted_vote_analyzer>(
+          std::move(entries), options);
+    }
     case Analyzer::Logical::kConditional:
       throw std::logic_error(
           "Logical Conditional analyzer is not yet implemented.");
