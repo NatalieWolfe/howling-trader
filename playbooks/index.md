@@ -40,3 +40,6 @@ Procedures and guardrails for AI coding agents working in this repository
   checks.
 - [Adding a Service or Secret](agent/adding-a-service-or-secret.md) — Wiring
   OCI packaging, OpenBao HCL policies/AppRoles, Compose mounts, and timers.
+- [Using MCP Servers](agent/using-mcp-servers.md) — Querying
+  `howling-reader-mcp` tools/resources, checking health, client config, and
+  running MCP test suites.

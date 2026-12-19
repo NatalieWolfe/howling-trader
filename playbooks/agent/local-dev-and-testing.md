@@ -15,7 +15,7 @@ Standard build, test, and formatting loop for agents making changes to
   1-line comments on private/internal helpers, DAMP explicit `BUILD` files, and
   80-column wrapping).
 - Never deploy to `systemd`, modify `~/.config/systemd/user/`, or restart
-  production containers unless explicitly instructed by the operator.
+  production containers.
 
 ## Running Tests
 
