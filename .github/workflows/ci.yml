@@ -27,12 +27,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Detect Compiler Version
+        id: compiler
+        run: echo "version=$(g++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
       - name: Mount Bazel Cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/bazel
-          key: bazel-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '**/BUILD', '**/BUILD.bazel', '.bazelrc') }}
+          key: bazel-${{ runner.os }}-gcc-${{ steps.compiler.outputs.version }}-${{ hashFiles('MODULE.bazel', '**/BUILD', '**/BUILD.bazel', '.bazelrc', '.bazelversion', '.github/workflows/ci.yml') }}
           restore-keys: |
-            bazel-${{ runner.os }}-
+            bazel-${{ runner.os }}-gcc-${{ steps.compiler.outputs.version }}-
       - name: Run All Tests
         run: bazel test --config=ci //...
