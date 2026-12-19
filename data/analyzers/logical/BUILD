@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
     name = "fake_analyzer",
@@ -12,13 +12,46 @@ cc_library(
 )
 
 cc_library(
+    name = "filter",
+    srcs = ["filter.cc"],
+    hdrs = ["filter.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "filter_test",
+    size = "small",
+    srcs = ["filter_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":filter",
+        ":load_logical_analyzer",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "load_logical_analyzer",
     srcs = ["load_logical_analyzer.cc"],
     hdrs = ["load_logical_analyzer.h"],
     visibility = ["//data:__pkg__"],
     deps = [
+        ":filter",
+        ":logical_utils",
+        ":window",
         "//data:analyzer",
         "//data:analyzer_cc_proto",
+        "//data:trade_cc_proto",
     ],
 )
 
@@ -40,5 +73,34 @@ cc_library(
     deps = [
         "//data:analyzer",
         "//data:stock_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "window",
+    srcs = ["window.cc"],
+    hdrs = ["window.h"],
+    deps = [
+        "//containers:circular_buffer",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "window_test",
+    size = "small",
+    srcs = ["window_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":window",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
