@@ -172,6 +172,8 @@ cc_library(
         ":gate",
         ":logical_utils",
         ":priority",
+        ":scope",
+        ":signal_reference",
         ":weighted_vote",
         ":window",
         "//data:analyzer",
@@ -220,12 +222,57 @@ cc_test(
 )
 
 cc_library(
+    name = "scope",
+    srcs = ["scope.cc"],
+    hdrs = ["scope.h"],
+    deps = [
+        ":signal_cache",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "scope_test",
+    size = "small",
+    srcs = ["scope_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":scope",
+        ":signal_cache",
+        ":signal_reference",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "signal_cache",
     srcs = ["signal_cache.cc"],
     hdrs = ["signal_cache.h"],
     deps = [
         "//data:analyzer",
         "//data:stock_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "signal_reference",
+    srcs = ["signal_reference.cc"],
+    hdrs = ["signal_reference.h"],
+    deps = [
+        ":signal_cache",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
     ],
 )
 
