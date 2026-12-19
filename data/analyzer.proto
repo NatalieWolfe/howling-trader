@@ -189,7 +189,7 @@ message Analyzer {
       int32 minimum_agreement = 2;
       // Optional. How agreeing confidences are combined. Defaults to MEAN.
       AggregationMethod confidence_aggregation = 3;
-      // Optional. If true, any HOLD signal vetoes BUY/SELL. Defaults to false.
+      // Optional. If true, any HOLD signal vetoes BUY/SELL.
       bool obey_hold = 4;
     }
 
@@ -209,7 +209,6 @@ message Analyzer {
       // Defaults to 0.5.
       optional double sell_threshold = 3;
       // Optional. If true, HOLD signals dampen the net score proportionally.
-      // Defaults to false.
       bool hold_dampens = 4;
     }
 
@@ -266,7 +265,7 @@ message Analyzer {
       // mode. Defaults to 0.5.
       optional double block_threshold = 5;
       // Optional. If true, a SELL decision from gate overrides target
-      // immediately. Defaults to false.
+      // immediately.
       bool passthrough_gate_sell = 6;
     }
 
