@@ -10,6 +10,7 @@ enum Action {
   HOLD = 1;
   BUY = 2;
   SELL = 3;
+  NO_ACTION = 4;
 }
 
 message TradeRecord {
