@@ -77,8 +77,8 @@ grpc::Status simulation_service::Simulate(
   executor sim_executor{state, executor::disable_real_money};
 
   try {
-    database_pool::scoped_resource db = _db_pool.acquire();
     std::unique_ptr<analyzer> anal = load_analyzer(request->analyzer());
+    database_pool::scoped_resource db = _db_pool.acquire();
 
     for (const std::variant<Candle, Market>& record :
          get_replay(*db, *request)) {

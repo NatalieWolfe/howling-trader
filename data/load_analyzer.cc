@@ -2,6 +2,7 @@
 
 #include <format>
 #include <memory>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -196,7 +197,7 @@ std::unique_ptr<analyzer> load_analyzer_node(const Analyzer& opts) {
           analyzer_options.strategy_mode = vwap_analyzer::mode::MEAN_REVERSION;
           break;
         default:
-          throw std::runtime_error(
+          throw std::invalid_argument(
               std::format(
                   "Unknown VWAP mode: {} ({}).",
                   Analyzer::Vwap::Mode_Name(vwap_proto.mode()),
@@ -219,10 +220,10 @@ std::unique_ptr<analyzer> load_analyzer_node(const Analyzer& opts) {
     }
     // case Analyzer::TYPE_UNSPECIFIED: // Same value as TYPE_NOT_SET.
     case Analyzer::TYPE_NOT_SET: {
-      throw std::runtime_error("type not specified");
+      throw std::invalid_argument("type not specified");
     }
     default: {
-      throw std::runtime_error(
+      throw std::invalid_argument(
           std::format(
               "Unknown analyzer: {} ({}).",
               Analyzer::Type_Name(
