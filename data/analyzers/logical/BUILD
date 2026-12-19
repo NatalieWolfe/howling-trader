@@ -62,6 +62,27 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "composite_strategy_test",
+    size = "small",
+    srcs = ["composite_strategy_test.cc"],
+    data = ["//data:history"],
+    deps = [
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//data:utilities",
+        "//environment:runfiles",
+        "//time:conversion",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "consensus",
     srcs = ["consensus.cc"],
