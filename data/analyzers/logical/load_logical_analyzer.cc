@@ -11,6 +11,7 @@
 #include "data/analyzer.pb.h"
 #include "data/analyzers/logical/consensus.h"
 #include "data/analyzers/logical/filter.h"
+#include "data/analyzers/logical/gate.h"
 #include "data/analyzers/logical/logical_utils.h"
 #include "data/analyzers/logical/priority.h"
 #include "data/analyzers/logical/weighted_vote.h"
@@ -148,8 +149,46 @@ std::unique_ptr<analyzer> load_logical_analyzer(
       return std::make_unique<filter_analyzer>(
           load_child(filter_proto.child()), std::move(options));
     }
-    case Analyzer::Logical::kGate:
-      throw std::logic_error("Logical Gate analyzer is not yet implemented.");
+    case Analyzer::Logical::kGate: {
+      const Analyzer::Logical::Gate& gate_config = config.gate();
+      if (!gate_config.has_gate()) {
+        throw std::invalid_argument("Logical Gate requires a gate analyzer.");
+      }
+      if (!gate_config.has_target()) {
+        throw std::invalid_argument("Logical Gate requires a target analyzer.");
+      }
+      gate_analyzer::options options;
+      if (!gate_config.gated_actions().empty()) {
+        options.gated_actions = to_actions(gate_config.gated_actions());
+      }
+      switch (gate_config.taper_mode()) {
+        case Analyzer::Logical::Gate::TAPER_MODE_UNSPECIFIED:
+        case Analyzer::Logical::Gate::NO_TAPER:
+          options.taper_mode = gate_taper_mode::NO_TAPER;
+          break;
+        case Analyzer::Logical::Gate::LINEAR_THRESHOLD:
+          options.taper_mode = gate_taper_mode::LINEAR_THRESHOLD;
+          break;
+        case Analyzer::Logical::Gate::MULTIPLICATIVE:
+          options.taper_mode = gate_taper_mode::MULTIPLICATIVE;
+          break;
+        default:
+          throw std::invalid_argument(
+              std::format(
+                  "Unknown Logical Gate taper_mode: {} ({}).",
+                  Analyzer::Logical::Gate::TaperMode_Name(
+                      gate_config.taper_mode()),
+                  static_cast<int>(gate_config.taper_mode())));
+      }
+      if (gate_config.has_block_threshold()) {
+        options.block_threshold = gate_config.block_threshold();
+      }
+      options.passthrough_gate_sell = gate_config.passthrough_gate_sell();
+      return std::make_unique<gate_analyzer>(
+          load_child(gate_config.gate()),
+          load_child(gate_config.target()),
+          std::move(options));
+    }
     case Analyzer::Logical::kWindow: {
       const Analyzer::Logical::Window& window_proto = config.window();
       if (!window_proto.has_child()) {
