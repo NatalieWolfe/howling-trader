@@ -28,16 +28,16 @@ using ::std::chrono::sys_days;
 using ::std::chrono::system_clock;
 using ::std::chrono::year;
 
-// Returns a UTC timestamp corresponding to the given ET hour and minute on
-// Thursday, 2026-12-10 (EST = UTC-5).
-system_clock::time_point make_et_time(int hour_et, int minute_et) {
-  return sys_days{year{2026} / month{12} / day{10}} + hours{hour_et + 5} +
-      minutes{minute_et};
+// Returns a UTC timestamp corresponding to the given market hour and minute on
+// Thursday, 2026-12-10 (standard time offset UTC-5).
+system_clock::time_point make_market_time(int hour, int minute) {
+  return sys_days{year{2026} / month{12} / day{10}} + hours{hour + 5} +
+      minutes{minute};
 }
 
-trading_state make_state(int hour_et, int minute_et, bool holding_shares) {
+trading_state make_state(int hour, int minute, bool holding_shares) {
   trading_state state{};
-  state.time_now.store(make_et_time(hour_et, minute_et));
+  state.time_now.store(make_market_time(hour, minute));
   if (holding_shares) {
     state.positions[stock::AAPL].push_back(
         {.symbol = stock::AAPL, .price = 100.0, .quantity = 5});

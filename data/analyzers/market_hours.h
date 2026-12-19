@@ -10,13 +10,13 @@ namespace howling {
  * @brief Configuration parameters for market hours and late-day tapering.
  */
 struct market_hours_options {
-  // Opening hour in 24-hour ET format after which trading is allowed.
+  // Opening hour in 24-hour market time after which trading is allowed.
   double open_hour = 10.0;
-  // Closing hour in 24-hour ET format at which remaining positions liquidate.
+  // Closing hour in 24-hour market time at which remaining positions liquidate.
   double close_hour = 15.5;
-  // Hour in 24-hour ET format to begin tapering buy confidence.
+  // Market hour in 24-hour format to begin tapering buy confidence.
   double taper_start_hour = 14.0;
-  // Hour in 24-hour ET format after which all new buys are blocked.
+  // Market hour in 24-hour format after which all new buys are blocked.
   double buy_cutoff_hour = 15.0;
 };
 

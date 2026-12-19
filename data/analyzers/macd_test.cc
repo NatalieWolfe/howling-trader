@@ -30,9 +30,11 @@ using ::std::chrono::sys_days;
 using ::std::chrono::system_clock;
 using ::std::chrono::year;
 
-system_clock::time_point make_et_time(int hour_et, int minute_et) {
-  return sys_days{year{2026} / month{12} / day{10}} + hours{hour_et + 5} +
-      minutes{minute_et};
+// Returns a UTC timestamp for the given market hour and minute on
+// Thursday, 2026-12-10.
+system_clock::time_point make_market_time(int hour, int minute) {
+  return sys_days{year{2026} / month{12} / day{10}} + hours{hour + 5} +
+      minutes{minute};
 }
 
 Candle make_candle(double close) {
@@ -56,7 +58,7 @@ window make_macd_window(int count, double fast_line, double signal_line) {
 
 void seed_bullish_crossover(trading_state& state, stock::Symbol symbol) {
   constexpr int TOTAL_BARS = 25;
-  const system_clock::time_point end_time = make_et_time(11, 30);
+  const system_clock::time_point end_time = make_market_time(11, 30);
   for (int i = 0; i < TOTAL_BARS; ++i) {
     state.time_now.store(end_time - minutes{TOTAL_BARS - 1 - i});
     double close = 100.0;
@@ -71,7 +73,7 @@ void seed_bullish_crossover(trading_state& state, stock::Symbol symbol) {
 
 void seed_bearish_cross_under(trading_state& state, stock::Symbol symbol) {
   constexpr int TOTAL_BARS = 25;
-  const system_clock::time_point end_time = make_et_time(11, 30);
+  const system_clock::time_point end_time = make_market_time(11, 30);
   for (int i = 0; i < TOTAL_BARS; ++i) {
     state.time_now.store(end_time - minutes{TOTAL_BARS - 1 - i});
     double close = 100.0;
@@ -121,7 +123,7 @@ TEST(MacdAnalyzerTest, MissingSymbolEmptySeriesAndWarmupReturnNoAction) {
   macd_crossover_analyzer analyzer_1m(&aggregations::one_minute);
   trading_state state{};
   state.available_funds = 10000.0;
-  state.time_now.store(make_et_time(11, 3));
+  state.time_now.store(make_market_time(11, 3));
 
   // Missing symbol in market map.
   EXPECT_EQ(analyzer_1m.analyze(stock::AAPL, state).act, action::NO_ACTION);
@@ -141,7 +143,7 @@ TEST(MacdAnalyzerTest, MissingSymbolEmptySeriesAndWarmupReturnNoAction) {
   macd_crossover_analyzer analyzer_5m(&aggregations::five_minute);
   trading_state five_min_state{};
   five_min_state.available_funds = 10000.0;
-  five_min_state.time_now.store(make_et_time(11, 5));
+  five_min_state.time_now.store(make_market_time(11, 5));
   for (int i = 0; i < 9; ++i) {
     five_min_state.market[stock::AAPL].five_minute.push_back(
         make_macd_window(/*count=*/5, 0.1 * i, 0.0));
@@ -152,7 +154,7 @@ TEST(MacdAnalyzerTest, MissingSymbolEmptySeriesAndWarmupReturnNoAction) {
   // Non-step boundary (minute % 5 != 0) returns NO_ACTION even with >= 10 bars.
   five_min_state.market[stock::AAPL].five_minute.push_back(
       make_macd_window(/*count=*/5, 1.0, 0.0));
-  five_min_state.time_now.store(make_et_time(11, 6));
+  five_min_state.time_now.store(make_market_time(11, 6));
   EXPECT_EQ(
       analyzer_5m.analyze(stock::AAPL, five_min_state).act, action::NO_ACTION);
 }
@@ -228,7 +230,7 @@ TEST(MacdAnalyzerTest, BearishCrossUnderScalesConfidenceAndRespectsCanSell) {
 
 TEST(MacdAnalyzerTest, UpwardMomentumClampsHoldConfidenceAtOne) {
   trading_state state{};
-  state.time_now.store(make_et_time(11, 10));
+  state.time_now.store(make_market_time(11, 10));
   // previous_delta = 0.10, current_delta = 0.35 -> delta_slope = 0.25.
   state.market[stock::AAPL].one_minute.push_back(
       make_macd_window(/*count=*/1, 1.10, 1.00));
@@ -254,7 +256,7 @@ TEST(MacdAnalyzerTest, DefaultConstructorRespectsFlag) {
   absl::SetFlag(&FLAGS_macd_crossover_scaler, 2.0);
 
   trading_state state{};
-  state.time_now.store(make_et_time(11, 10));
+  state.time_now.store(make_market_time(11, 10));
   state.market[stock::AAPL].one_minute.push_back(
       make_macd_window(/*count=*/1, 1.10, 1.00));
   state.market[stock::AAPL].one_minute.push_back(
@@ -274,7 +276,7 @@ TEST(MacdAnalyzerTest, LoadAnalyzerSupportsStringAndProto) {
 
   trading_state state{};
   state.available_funds = 10000.0;
-  state.time_now.store(make_et_time(11, 10));
+  state.time_now.store(make_market_time(11, 10));
   // previous_delta = -0.02, current_delta = 0.08 -> delta_slope = 0.10.
   state.market[stock::AAPL].one_minute.push_back(
       make_macd_window(/*count=*/1, 0.98, 1.00));

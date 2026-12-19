@@ -18,7 +18,8 @@ ABSL_FLAG(
 namespace howling {
 namespace {
 
-double current_hour_et(const trading_state& data) {
+// Returns the current market time of day as fractional hours.
+double current_market_hour(const trading_state& data) {
   return static_cast<double>(data.market_hour()) +
       (static_cast<double>(data.market_minute()) / 60.0);
 }
@@ -55,7 +56,8 @@ market_hours_analyzer::market_hours_analyzer(options opts) : _options{opts} {
 
 bool market_hours_analyzer::is_trading_allowed(
     const trading_state& data) const {
-  return data.market_is_open() && current_hour_et(data) >= _options.open_hour;
+  return data.market_is_open() &&
+      current_market_hour(data) >= _options.open_hour;
 }
 
 decision market_hours_analyzer::analyze(
@@ -65,7 +67,7 @@ decision market_hours_analyzer::analyze(
     return {.act = action::HOLD, .confidence = 1.0};
   }
 
-  const double current_time = current_hour_et(data);
+  const double current_time = current_market_hour(data);
 
   // Force-liquidate remaining open positions starting at close_hour.
   if (current_time >= _options.close_hour) {

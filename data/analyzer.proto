@@ -112,10 +112,10 @@ message Analyzer {
     // Optional. Closing hour in 24-hour format (e.g. 16.0 for 4:00 PM).
     // Default 15.5.
     float close_hour = 2;
-    // Optional. Hour in 24-hour format (ET) to begin tapering buy confidence.
+    // Optional. Market hour in 24-hour format to begin tapering buy confidence.
     // Default 14.0.
     optional float taper_start_hour = 3;
-    // Optional. Hour in 24-hour format (ET) after which all new buys are
+    // Optional. Market hour in 24-hour format after which all new buys are
     // blocked. Default 15.0.
     optional float buy_cutoff_hour = 4;
   }
