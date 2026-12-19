@@ -27,3 +27,19 @@ Docker Compose lifecycle, secrets, and production deployments):
 - [Troubleshooting](creature/troubleshooting.md) — Diagnosing failure alerts,
   unhealthy containers, TLS/CA/PKI errors, Telegram bot issues, and holiday
   skips.
+
+## Agent Playbooks
+
+Procedures and guardrails for AI coding agents working in this repository
+(strictly read-only against production; never touching host `systemd`):
+
+- [Local Dev & Testing](agent/local-dev-and-testing.md) — Bazel build/test,
+  formatting, shell/Compose/systemd validation, and workspace hygiene.
+- [Diagnosing Production Issues](agent/diagnosing-production.md) — Read-only
+  inspection commands, secret-handling guardrails, and ephemeral container
+  checks.
+- [Adding a Service or Secret](agent/adding-a-service-or-secret.md) — Wiring
+  OCI packaging, OpenBao HCL policies/AppRoles, Compose mounts, and timers.
+- [Using MCP Servers](agent/using-mcp-servers.md) — Querying
+  `howling-reader-mcp` tools/resources, checking health, client config, and
+  running MCP test suites.

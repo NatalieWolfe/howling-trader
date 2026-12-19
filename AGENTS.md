@@ -6,7 +6,8 @@
 
 Before editing code or `BUILD` files, follow `STYLE_GUIDE.md` (symlinked at
 `.gemini/styleguide.md`) and `.clang-format` for C++23 naming, Doxygen comments,
-includes, and Bazel conventions.
+includes, and Bazel conventions. See `playbooks/index.md` (especially
+`playbooks/agent/`) for operational and diagnostic runbooks.
 
 ## Build, Test & Format
 
