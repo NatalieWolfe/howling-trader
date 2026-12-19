@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package howling;
 
+import "data/trade.proto";
+
 message Analyzer {
   enum Period {
     PERIOD_UNSPECIFIED = 0;
@@ -18,6 +20,7 @@ message Analyzer {
     EMA_RIBBON = 11;
     GAP_MOMENTUM = 13;
     HOWLING = 3;
+    LOGICAL = 15;
     MACD = 4;
     MARKET_HOURS = 5;
     NOOP = 1;
@@ -98,6 +101,222 @@ message Analyzer {
     int32 volume_baseline_days = 7;
   }
   message Howling {}
+  message Logical {
+    // Method used to combine multiple numeric values into a single value.
+    enum AggregationMethod {
+      AGGREGATION_METHOD_UNSPECIFIED = 0;
+      // Selects the lowest value among inputs.
+      MINIMUM = 1;
+      // Computes the arithmetic average of inputs.
+      MEAN = 2;
+      // Selects the highest value among inputs.
+      MAXIMUM = 3;
+    }
+
+    message Condition {
+      message DecisionMatch {
+        // Required. Child analyzer (or SignalReference) whose decision is
+        // inspected.
+        Analyzer source = 1;
+        // Optional. Allowed actions; if empty, any action matches.
+        repeated howling.trading.Action actions = 2;
+        // Optional. Minimum confidence threshold (strictly greater if
+        // minimum_exclusive).
+        optional double minimum_confidence = 3;
+        // Optional. If true, uses > instead of >= for minimum_confidence.
+        bool minimum_exclusive = 4;
+        // Optional. Maximum confidence threshold (inclusive).
+        optional double maximum_confidence = 5;
+      }
+
+      // Boolean predicate evaluated directly against current trading state.
+      enum StatePredicate {
+        STATE_PREDICATE_UNSPECIFIED = 0;
+        // True when the account has available funds to open a position.
+        CAN_BUY = 1;
+        // True when the account currently holds shares of the target symbol.
+        CAN_SELL = 2;
+        // True when the market is currently within regular trading hours.
+        MARKET_OPEN = 3;
+      }
+
+      message Group {
+        // Required. Child conditions to combine.
+        repeated Condition conditions = 1;
+      }
+
+      // Required. The predicate variant evaluated by this condition.
+      oneof kind {
+        // Matches the action and confidence of a child analyzer decision.
+        DecisionMatch decision = 1;
+        // Checks a built-in boolean predicate against current trading state.
+        StatePredicate state = 2;
+        // True when every child condition evaluates to true (logical AND).
+        Group all_of = 3;
+        // True when at least one child condition evaluates to true (logical
+        // OR).
+        Group any_of = 4;
+        // Negates the result of a child condition (logical NOT).
+        Condition not = 5;
+      }
+    }
+
+    message Scope {
+      // Required. Named signals evaluated once per bar and cached for the
+      // tick.
+      map<string, Analyzer> signals = 1;
+      // Required. Analyzer expression evaluated using cached signals from
+      // this scope.
+      Analyzer body = 2;
+    }
+
+    message SignalReference {
+      // Required. Name of a signal declared in an enclosing Scope.
+      string name = 1;
+    }
+
+    message Priority {
+      // Required. Ordered child analyzers; every child is evaluated each bar
+      // and the first non-NO_ACTION decision wins.
+      repeated Analyzer children = 1;
+    }
+
+    message Consensus {
+      // Required. Child analyzers that vote on direction.
+      repeated Analyzer children = 1;
+      // Optional. Minimum number of agreeing children required. Defaults to
+      // all children.
+      int32 minimum_agreement = 2;
+      // Optional. How agreeing confidences are combined. Defaults to MEAN.
+      AggregationMethod confidence_aggregation = 3;
+      // Optional. If true, any HOLD signal vetoes BUY/SELL. Defaults to false.
+      bool obey_hold = 4;
+    }
+
+    message WeightedVote {
+      message Entry {
+        // Required. Child analyzer contributing to the weighted score.
+        Analyzer analyzer = 1;
+        // Required. Positive finite weight applied to this child's confidence.
+        double weight = 2;
+      }
+      // Required. Weighted child entries to blend.
+      repeated Entry entries = 1;
+      // Optional. Minimum positive normalized score to emit BUY. Defaults to
+      // 0.5.
+      optional double buy_threshold = 2;
+      // Optional. Minimum negative normalized score magnitude to emit SELL.
+      // Defaults to 0.5.
+      optional double sell_threshold = 3;
+      // Optional. If true, HOLD signals dampen the net score proportionally.
+      // Defaults to false.
+      bool hold_dampens = 4;
+    }
+
+    message Conditional {
+      // Required. Predicate evaluated against the current tick and market
+      // state.
+      Condition condition = 1;
+      // Required. Analyzer evaluated when condition is true.
+      Analyzer then_analyzer = 2;
+      // Optional. Analyzer evaluated when condition is false; defaults to
+      // NO_ACTION.
+      Analyzer else_analyzer = 3;
+    }
+
+    message Filter {
+      // Required. Child analyzer whose output is filtered or scaled.
+      Analyzer child = 1;
+      // Optional. Permitted actions; if empty, all actions pass.
+      repeated howling.trading.Action allow_actions = 2;
+      // Optional. Minimum confidence required to pass.
+      optional double minimum_confidence = 3;
+      // Optional. If true, uses > instead of >= for minimum_confidence.
+      bool minimum_exclusive = 4;
+      // Optional. Multiplier applied to passing confidence (clamped to
+      // [0.0, 1.0]).
+      optional double confidence_scale = 5;
+      // Optional. Action returned when the child decision is filtered out.
+      // Defaults to NO_ACTION.
+      howling.trading.Action fallback_action = 6;
+    }
+
+    message Gate {
+      // How a HOLD decision from the gate analyzer modulates target confidence.
+      enum TaperMode {
+        TAPER_MODE_UNSPECIFIED = 0;
+        // Hard-blocks gated actions when gate HOLD confidence reaches
+        // block_threshold.
+        NO_TAPER = 1;
+        // Remaps target confidence linearly above the gate HOLD confidence.
+        LINEAR_THRESHOLD = 2;
+        // Scales target confidence multiplicatively by (1 - gate confidence).
+        MULTIPLICATIVE = 3;
+      }
+      // Required. Analyzer acting as the gate/veto signal.
+      Analyzer gate = 1;
+      // Required. Target analyzer whose decisions are gated or tapered.
+      Analyzer target = 2;
+      // Optional. Actions subject to gating. Defaults to [BUY, SELL].
+      repeated howling.trading.Action gated_actions = 3;
+      // Optional. How a HOLD gate decision scales or blocks target confidence.
+      // Defaults to NO_TAPER.
+      TaperMode taper_mode = 4;
+      // Optional. Gate HOLD confidence threshold for hard blocking in NO_TAPER
+      // mode. Defaults to 0.5.
+      optional double block_threshold = 5;
+      // Optional. If true, a SELL decision from gate overrides target
+      // immediately. Defaults to false.
+      bool passthrough_gate_sell = 6;
+    }
+
+    message Window {
+      // Aggregation strategy used to combine buffered per-bar decisions.
+      enum Mode {
+        MODE_UNSPECIFIED = 0;
+        // Emits the action with the highest mean confidence across the window.
+        TOP_MEAN_CONFIDENCE = 1;
+        // Emits the action with the most occurrences in the window.
+        MAJORITY_VOTE = 2;
+        // Emits an action only when all buffered decisions share that action.
+        ALL_AGREE = 3;
+        // Emits an action only when the entire window is consecutive agreement.
+        CONSECUTIVE = 4;
+      }
+      // Required. Child analyzer whose per-symbol decisions are buffered.
+      Analyzer child = 1;
+      // Required. Rolling window capacity in bars (1 to 10000).
+      int32 size = 2;
+      // Optional. Minimum buffered samples before emitting a decision.
+      // Defaults to size.
+      int32 minimum_samples = 3;
+      // Optional. Aggregation strategy across buffered decisions. Defaults to
+      // TOP_MEAN_CONFIDENCE.
+      Mode mode = 4;
+    }
+
+    // Required. The logical or combinator analyzer variant to evaluate.
+    oneof kind {
+      // Evaluates named signals once per bar and binds them for its body.
+      Scope scope = 1;
+      // Reads a named signal decision cached by an enclosing Scope.
+      SignalReference signal_reference = 2;
+      // Returns the first non-NO_ACTION decision from ordered children.
+      Priority priority = 3;
+      // Emits BUY or SELL when enough children agree without conflict.
+      Consensus consensus = 4;
+      // Blends child decisions using weighted directional scores.
+      WeightedVote weighted_vote = 5;
+      // Branches between two analyzers based on a Condition predicate.
+      Conditional conditional = 6;
+      // Filters or scales a child analyzer's decisions by action/confidence.
+      Filter filter = 7;
+      // Blocks, tapers, or overrides a target analyzer using a gate analyzer.
+      Gate gate = 8;
+      // Aggregates a child analyzer's decisions over a rolling bar window.
+      Window window = 9;
+    }
+  }
   message Macd {
     // Required. Aggregation candle timeframe to evaluate MACD on.
     Analyzer.Period period = 1;
@@ -183,6 +402,7 @@ message Analyzer {
     EmaRibbon ema_ribbon = 11;
     GapMomentum gap_momentum = 13;
     Howling howling = 3;
+    Logical logical = 15;
     Macd macd = 4;
     MarketHours market_hours = 5;
     Noop noop = 1;

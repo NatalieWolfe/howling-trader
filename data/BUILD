@@ -60,6 +60,7 @@ proto_library(
     srcs = ["analyzer.proto"],
     visibility = ["//visibility:public"],
     deps = [
+        ":trade_proto",
         "@protobuf//:duration_proto",
         "@protobuf//:timestamp_proto",
     ],

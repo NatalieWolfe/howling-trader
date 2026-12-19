@@ -13,6 +13,8 @@
 #include "data/trade.pb.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/timestamp.pb.h"
+#include "google/protobuf/util/json_util.h"
+#include "google/protobuf/util/message_differencer.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/status.h"
 #include "services/mcp/tool_handler.h"
@@ -38,6 +40,15 @@ std::set<std::string> json_array_to_string_set(const Json::Value& array) {
   std::set<std::string> values;
   for (const Json::Value& item : array) values.insert(item.asString());
   return values;
+}
+
+const Json::Value&
+resolve_schema_ref(const Json::Value& root, const Json::Value& node) {
+  constexpr std::string_view DEFS_PREFIX = "#/$defs/";
+  if (!node.isObject() || !node.isMember("$ref")) return node;
+  const std::string ref = node["$ref"].asString();
+  if (!ref.starts_with(DEFS_PREFIX)) return node;
+  return root["$defs"][ref.substr(DEFS_PREFIX.size())];
 }
 
 Json::Value make_base_camel_case_request() {
@@ -139,8 +150,10 @@ TEST_F(SimulateHandlerTest, InputSchemaExposesStrictContract) {
       schema["properties"]["initialBalance"]["description"].asString(),
       "Starting simulation cash balance (must be positive).");
 
-  // Verify analyzer oneof schema covers all 14 variants and nested enums.
-  const Json::Value& analyzer_schema = schema["properties"]["analyzer"];
+  // Verify analyzer oneof schema covers all 15 variants and nested enums.
+  const Json::Value& analyzer_ref = schema["properties"]["analyzer"];
+  EXPECT_EQ(analyzer_ref["$ref"].asString(), "#/$defs/howling.Analyzer");
+  const Json::Value& analyzer_schema = resolve_schema_ref(schema, analyzer_ref);
   EXPECT_EQ(analyzer_schema["type"].asString(), "object");
   EXPECT_FALSE(analyzer_schema["additionalProperties"].asBool());
   EXPECT_EQ(analyzer_schema["title"].asString(), "type");
@@ -154,6 +167,7 @@ TEST_F(SimulateHandlerTest, InputSchemaExposesStrictContract) {
       "emaRibbon",
       "gapMomentum",
       "howling",
+      "logical",
       "macd",
       "marketHours",
       "noop",
@@ -168,6 +182,44 @@ TEST_F(SimulateHandlerTest, InputSchemaExposesStrictContract) {
     schema_variants.insert(key);
   }
   EXPECT_EQ(schema_variants, expected_variants);
+
+  const Json::Value& logical_schema = analyzer_schema["properties"]["logical"];
+  EXPECT_EQ(logical_schema["type"].asString(), "object");
+  EXPECT_FALSE(logical_schema["additionalProperties"].asBool());
+  EXPECT_EQ(logical_schema["title"].asString(), "kind");
+  EXPECT_EQ(logical_schema["minProperties"].asInt(), 1);
+  EXPECT_EQ(logical_schema["maxProperties"].asInt(), 1);
+  std::set<std::string> schema_logical_kinds;
+  for (const std::string& key : logical_schema["properties"].getMemberNames()) {
+    schema_logical_kinds.insert(key);
+  }
+  EXPECT_EQ(
+      schema_logical_kinds,
+      (std::set<std::string>{
+          "conditional",
+          "consensus",
+          "filter",
+          "gate",
+          "priority",
+          "scope",
+          "signalReference",
+          "weightedVote",
+          "window"}));
+  EXPECT_EQ(
+      logical_schema["properties"]["filter"]["properties"]["child"]["$ref"]
+          .asString(),
+      "#/$defs/howling.Analyzer");
+  const Json::Value& condition_ref =
+      logical_schema["properties"]["conditional"]["properties"]["condition"];
+  EXPECT_EQ(
+      condition_ref["$ref"].asString(),
+      "#/$defs/howling.Analyzer.Logical.Condition");
+  const Json::Value& condition_schema =
+      resolve_schema_ref(schema, condition_ref);
+  EXPECT_EQ(condition_schema["title"].asString(), "kind");
+  EXPECT_EQ(
+      condition_schema["properties"]["not"]["$ref"].asString(),
+      "#/$defs/howling.Analyzer.Logical.Condition");
 
   const std::set<std::string> expected_periods{"ONE", "FIVE", "TWENTY"};
   EXPECT_EQ(
@@ -316,18 +368,19 @@ TEST_F(SimulateHandlerTest, TranslatesSnakeCaseRequestAndNestedAnalyzers) {
   }
 }
 
-TEST_F(SimulateHandlerTest, AcceptsAllFourteenAnalyzerVariants) {
+TEST_F(SimulateHandlerTest, AcceptsAllAnalyzerVariants) {
   struct analyzer_case {
     std::string_view key;
     Analyzer::TypeCase expected_type;
   };
-  constexpr std::array<analyzer_case, 14> cases{{
+  constexpr std::array<analyzer_case, 15> cases{{
       {"atr", Analyzer::kAtr},
       {"bollinger", Analyzer::kBollinger},
       {"cmf", Analyzer::kCmf},
       {"emaRibbon", Analyzer::kEmaRibbon},
       {"gapMomentum", Analyzer::kGapMomentum},
       {"howling", Analyzer::kHowling},
+      {"logical", Analyzer::kLogical},
       {"macd", Analyzer::kMacd},
       {"marketHours", Analyzer::kMarketHours},
       {"noop", Analyzer::kNoop},
@@ -355,6 +408,71 @@ TEST_F(SimulateHandlerTest, AcceptsAllFourteenAnalyzerVariants) {
     EXPECT_EQ(captured_request.analyzer().type_case(), test_case.expected_type)
         << test_case.key;
   }
+}
+
+TEST_F(SimulateHandlerTest, RoundTripsNestedLogicalAnalyzerProtoJson) {
+  SimulateRequest original;
+  original.set_symbol(stock::NVDA);
+  original.mutable_start_at()->set_seconds(
+      make_utc_seconds(2026, 3, 15, 14, 0, 0));
+  original.mutable_end_at()->set_seconds(
+      make_utc_seconds(2026, 3, 15, 20, 0, 0));
+  original.set_initial_balance(15000.0);
+
+  Analyzer::Logical::Scope* scope =
+      original.mutable_analyzer()->mutable_logical()->mutable_scope();
+  (*scope->mutable_signals())["rsi_fast"].mutable_rsi()->set_candle_period(
+      Analyzer::ONE);
+
+  Analyzer::Logical::Gate* gate =
+      scope->mutable_body()->mutable_logical()->mutable_gate();
+  gate->mutable_gate()->mutable_market_hours();
+  gate->add_gated_actions(trading::BUY);
+  gate->set_taper_mode(Analyzer::Logical::Gate::MULTIPLICATIVE);
+
+  Analyzer::Logical::Conditional* conditional =
+      gate->mutable_target()->mutable_logical()->mutable_conditional();
+  Analyzer::Logical::Condition::Group* all_of =
+      conditional->mutable_condition()->mutable_all_of();
+  all_of->add_conditions()->set_state(
+      Analyzer::Logical::Condition::MARKET_OPEN);
+  Analyzer::Logical::Condition::DecisionMatch* decision =
+      all_of->add_conditions()->mutable_not_()->mutable_decision();
+  decision->mutable_source()
+      ->mutable_logical()
+      ->mutable_signal_reference()
+      ->set_name("rsi_fast");
+  decision->add_actions(trading::HOLD);
+  decision->set_minimum_confidence(0.5);
+  decision->set_minimum_exclusive(true);
+
+  Analyzer::Logical::Window* window =
+      conditional->mutable_then_analyzer()->mutable_logical()->mutable_window();
+  window->mutable_child()
+      ->mutable_logical()
+      ->mutable_signal_reference()
+      ->set_name("rsi_fast");
+  window->set_size(5);
+  window->set_minimum_samples(3);
+  window->set_mode(Analyzer::Logical::Window::MAJORITY_VOTE);
+
+  conditional->mutable_else_analyzer()->mutable_noop();
+
+  std::string json_payload;
+  ASSERT_TRUE(
+      google::protobuf::util::MessageToJsonString(original, &json_payload)
+          .ok());
+
+  simulate_handler handler(_stub);
+  SimulateRequest captured_request;
+  EXPECT_CALL(_stub, Simulate(_, _, _))
+      .WillOnce(DoAll(SaveArg<1>(&captured_request), Return(grpc::Status::OK)));
+
+  const mcp::tool_result result = handler.call(to_json(json_payload));
+  EXPECT_TRUE(result.is_ok);
+  EXPECT_TRUE(
+      google::protobuf::util::MessageDifferencer::Equals(
+          original, captured_request));
 }
 
 TEST_F(SimulateHandlerTest, SerializesResponseToCanonicalProtoJson) {
