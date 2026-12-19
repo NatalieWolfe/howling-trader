@@ -3,11 +3,11 @@
 Checklist for agents adding a new containerized service, scheduled job, or
 OpenBao secret/policy to `howling-trader`.
 
-- [1. Package the OCI Image](#1-package-the-oci-image)
-- [2. Wire OpenBao Policy and AppRole](#2-wire-openbao-policy-and-approle)
-- [3. Configure Docker Compose](#3-configure-docker-compose)
-- [4. Add `systemd` Units (If Scheduled)](#4-add-systemd-units-if-scheduled)
-- [5. Update Playbooks](#5-update-playbooks)
+1. [Package the OCI Image](#1-package-the-oci-image)
+2. [Wire OpenBao Policy and AppRole](#2-wire-openbao-policy-and-approle)
+3. [Configure Docker Compose](#3-configure-docker-compose)
+4. [Add `systemd` Units (If Scheduled)](#4-add-systemd-units-if-scheduled)
+5. [Update Playbooks](#5-update-playbooks)
 
 ## 1. Package the OCI Image
 
