@@ -17,6 +17,7 @@
 #include "data/analyzers/ema_ribbon.h"
 #include "data/analyzers/gap_momentum.h"
 #include "data/analyzers/howling.h"
+#include "data/analyzers/logical/load_logical_analyzer.h"
 #include "data/analyzers/macd.h"
 #include "data/analyzers/market_hours.h"
 #include "data/analyzers/noop.h"
@@ -117,6 +118,9 @@ std::unique_ptr<analyzer> load_analyzer_node(const Analyzer& opts) {
     }
     case Analyzer::HOWLING: {
       return std::make_unique<howling_analyzer>();
+    }
+    case Analyzer::LOGICAL: {
+      return logical::load_logical_analyzer(opts.logical(), load_analyzer_node);
     }
     case Analyzer::MACD: {
       macd_crossover_analyzer::options macd_options;
