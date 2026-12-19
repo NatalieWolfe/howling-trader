@@ -1,12 +1,15 @@
 #include "data/analyzers/macd.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <stdexcept>
 
 #include "absl/flags/flag.h"
-#include "absl/log/log.h"
 #include "containers/vector.h"
 #include "data/aggregate.h"
 #include "data/analyzer.h"
+#include "data/analyzer_utils.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
@@ -18,11 +21,38 @@ ABSL_FLAG(
 
 namespace howling {
 
+macd_crossover_analyzer::macd_crossover_analyzer(
+    vector<window> aggregations::* period)
+    : macd_crossover_analyzer(
+          period,
+          options{
+              .crossover_scaler = absl::GetFlag(FLAGS_macd_crossover_scaler)}) {
+}
+
+macd_crossover_analyzer::macd_crossover_analyzer(
+    vector<window> aggregations::* period, options opts)
+    : _period{period}, _options{opts} {
+  if (_period == nullptr) {
+    throw std::invalid_argument("MACD aggregation period must not be null.");
+  }
+  if (!std::isfinite(_options.crossover_scaler) ||
+      _options.crossover_scaler <= 0.0) {
+    throw std::invalid_argument(
+        "MACD crossover_scaler must be finite and positive.");
+  }
+}
+
 decision macd_crossover_analyzer::analyze(
     stock::Symbol symbol, const trading_state& data) {
-  const vector<window>& period = data.market.at(symbol).*_period;
-  const int window_size = period(-1).count;
-  if (period.size() < window_size * 2 ||
+  const aggregations* market = find_aggregations(symbol, data);
+  if (market == nullptr) return NO_ACTION;
+
+  const vector<window>& period = market->*_period;
+  if (period.empty()) return NO_ACTION;
+
+  const int window_size = window_size_for(period);
+  if (window_size <= 0 ||
+      period.size() < static_cast<std::size_t>(window_size) * 2 ||
       data.market_minute() % window_size != 0) {
     return NO_ACTION;
   }
@@ -30,44 +60,29 @@ decision macd_crossover_analyzer::analyze(
   const window& current = period(-1);
   const window& previous = period(-window_size - 1);
 
-  double current_delta = current.macd_fast_line - current.macd_signal_line;
-  double previous_delta = previous.macd_fast_line - previous.macd_signal_line;
-  double delta_slope = current_delta - previous_delta;
+  const double current_delta =
+      current.macd_fast_line - current.macd_signal_line;
+  const double previous_delta =
+      previous.macd_fast_line - previous.macd_signal_line;
+  const double delta_slope = current_delta - previous_delta;
 
   // Cross under.
   if (current_delta < 0.0 && previous_delta >= 0.0) {
-    // LOG(INFO) << data.market_hour() << ":" << data.market_minute() << " ["
-    //           << window_size << "]"
-    //           << " SELL: " << current_delta << " : " << previous_delta << " :
-    //           "
-    //           << delta_slope;
     return {
         .act = can_sell(symbol, data) ? action::SELL : action::HOLD,
-        .confidence = std::min(
-            1.0, -delta_slope * absl::GetFlag(FLAGS_macd_crossover_scaler))};
+        .confidence = std::min(1.0, -delta_slope * _options.crossover_scaler)};
   }
   // Cross over.
   if (current_delta > 0.0 && previous_delta <= 0.0) {
-    // LOG(INFO) << data.market_hour() << ":" << data.market_minute() << " ["
-    //           << window_size << "]"
-    //           << " BUY: " << current_delta << " : " << previous_delta << " :
-    //           "
-    //           << delta_slope;
     return {
         .act = can_buy(symbol, data) ? action::BUY : action::HOLD,
-        .confidence = std::min(
-            1.0, delta_slope * absl::GetFlag(FLAGS_macd_crossover_scaler))};
+        .confidence = std::min(1.0, delta_slope * _options.crossover_scaler)};
   }
   // Building upward momentum.
   if (current_delta > 0.0 && previous_delta > 0.0 && delta_slope > 0.0) {
-    // LOG(INFO) << data.market_hour() << ":" << data.market_minute() << " ["
-    //           << window_size << "]"
-    //           << " HOLD: " << current_delta << " : " << previous_delta << " :
-    //           "
-    //           << delta_slope;
     return {
         .act = action::HOLD,
-        .confidence = delta_slope * absl::GetFlag(FLAGS_macd_crossover_scaler)};
+        .confidence = std::min(1.0, delta_slope * _options.crossover_scaler)};
   }
   // Not enough signal to advise.
   return NO_ACTION;

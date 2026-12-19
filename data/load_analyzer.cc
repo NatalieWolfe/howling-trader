@@ -194,13 +194,29 @@ std::unique_ptr<analyzer> load_analyzer(const Analyzer& opts) {
       return std::make_unique<howling_analyzer>();
     }
     case Analyzer::MACD: {
-      // TODO: Support crossover_scaler from analyzer options.
+      macd_crossover_analyzer::options macd_options;
+      if (opts.macd().crossover_scaler() != 0.0) {
+        macd_options.crossover_scaler = opts.macd().crossover_scaler();
+      }
       return std::make_unique<macd_crossover_analyzer>(
-          period_member(opts.macd().period()));
+          period_member(opts.macd().period()), macd_options);
     }
     case Analyzer::MARKET_HOURS: {
-      // TODO: Support open and closing hours from proto.
-      return std::make_unique<market_hours_analyzer>();
+      const Analyzer::MarketHours& config = opts.market_hours();
+      market_hours_analyzer::options market_hours_options;
+      if (config.open_hour() != 0.0f) {
+        market_hours_options.open_hour = config.open_hour();
+      }
+      if (config.close_hour() != 0.0f) {
+        market_hours_options.close_hour = config.close_hour();
+      }
+      if (config.has_taper_start_hour()) {
+        market_hours_options.taper_start_hour = config.taper_start_hour();
+      }
+      if (config.has_buy_cutoff_hour()) {
+        market_hours_options.buy_cutoff_hour = config.buy_cutoff_hour();
+      }
+      return std::make_unique<market_hours_analyzer>(market_hours_options);
     }
     case Analyzer::PIVOT_POINTS: {
       pivot_points_analyzer::options pivot_options;
@@ -221,7 +237,15 @@ std::unique_ptr<analyzer> load_analyzer(const Analyzer& opts) {
       return std::make_unique<pivot_points_analyzer>(pivot_options);
     }
     case Analyzer::PROFIT: {
-      return std::make_unique<profit_analyzer>();
+      const Analyzer::Profit& config = opts.profit();
+      profit_analyzer::options profit_options;
+      if (config.has_minimum_profit()) {
+        profit_options.minimum_profit = config.minimum_profit();
+      }
+      if (config.has_confidence_scaler()) {
+        profit_options.confidence_scaler = config.confidence_scaler();
+      }
+      return std::make_unique<profit_analyzer>(profit_options);
     }
     case Analyzer::RSI: {
       const Analyzer::Rsi& rsi_proto = opts.rsi();

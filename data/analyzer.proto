@@ -99,7 +99,10 @@ message Analyzer {
   }
   message Howling {}
   message Macd {
+    // Required. Aggregation candle timeframe to evaluate MACD on.
     Analyzer.Period period = 1;
+    // Optional. Multiplier on crossover slope to calculate confidence.
+    // Default 5.0.
     double crossover_scaler = 2;
   }
   message MarketHours {
@@ -109,6 +112,12 @@ message Analyzer {
     // Optional. Closing hour in 24-hour format (e.g. 16.0 for 4:00 PM).
     // Default 15.5.
     float close_hour = 2;
+    // Optional. Market hour in 24-hour format to begin tapering buy confidence.
+    // Default 14.0.
+    optional float taper_start_hour = 3;
+    // Optional. Market hour in 24-hour format after which all new buys are
+    // blocked. Default 15.0.
+    optional float buy_cutoff_hour = 4;
   }
   message Noop {}
   message PivotPoints {
@@ -125,7 +134,14 @@ message Analyzer {
     // Default 0.7.
     double minor_confidence = 4;
   }
-  message Profit {}
+  message Profit {
+    // Optional. Minimum dollar profit per share required to trigger a SELL.
+    // Default 0.1.
+    optional double minimum_profit = 1;
+    // Optional. Multiplier applied to normalized profit margin for confidence.
+    // Default 1.0.
+    optional double confidence_scaler = 2;
+  }
   message Rsi {
     // Optional. Wilder RMA smoothing period in bars. Default 14.
     int32 period = 1;
