@@ -78,6 +78,7 @@ cc_library(
         ":filter",
         ":logical_utils",
         ":priority",
+        ":weighted_vote",
         ":window",
         "//data:analyzer",
         "//data:analyzer_cc_proto",
@@ -131,6 +132,36 @@ cc_library(
     deps = [
         "//data:analyzer",
         "//data:stock_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "weighted_vote",
+    srcs = ["weighted_vote.cc"],
+    hdrs = ["weighted_vote.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "weighted_vote_test",
+    size = "small",
+    srcs = ["weighted_vote_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":weighted_vote",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
 
