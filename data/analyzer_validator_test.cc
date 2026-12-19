@@ -451,5 +451,144 @@ TEST(AnalyzerValidatorTest, LoadAnalyzerValidatesVwapOptions) {
   EXPECT_THROW((void)load_analyzer(bad_candles), std::invalid_argument);
 }
 
+TEST(AnalyzerValidatorTest, RejectsUnsetLogicalKind) {
+  Analyzer proto;
+  proto.mutable_logical();
+  EXPECT_THROW(validate_analyzer(proto), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, RejectsNestedZigZagAnywhereInTree) {
+  Analyzer zig_zag;
+  zig_zag.mutable_zig_zag()->set_threshold(0.05);
+
+  Analyzer in_filter;
+  *in_filter.mutable_logical()->mutable_filter()->mutable_child() = zig_zag;
+  EXPECT_THROW(validate_analyzer(in_filter), std::invalid_argument);
+
+  Analyzer in_else;
+  Analyzer::Logical::Conditional* conditional =
+      in_else.mutable_logical()->mutable_conditional();
+  conditional->mutable_condition()->set_state(
+      Analyzer::Logical::Condition::MARKET_OPEN);
+  conditional->mutable_then_analyzer()->mutable_noop();
+  *conditional->mutable_else_analyzer() = zig_zag;
+  EXPECT_THROW(validate_analyzer(in_else), std::invalid_argument);
+
+  Analyzer in_condition_source;
+  Analyzer::Logical::Conditional* cond_source =
+      in_condition_source.mutable_logical()->mutable_conditional();
+  *cond_source->mutable_condition()->mutable_decision()->mutable_source() =
+      zig_zag;
+  cond_source->mutable_then_analyzer()->mutable_noop();
+  EXPECT_THROW(validate_analyzer(in_condition_source), std::invalid_argument);
+
+  Analyzer in_scope_signal;
+  Analyzer::Logical::Scope* scope =
+      in_scope_signal.mutable_logical()->mutable_scope();
+  (*scope->mutable_signals())["bad"] = zig_zag;
+  scope->mutable_body()->mutable_noop();
+  EXPECT_THROW(validate_analyzer(in_scope_signal), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, EnforcesMaximumDepthAndNodeLimits) {
+  auto make_nested_filter = [](int depth) {
+    Analyzer root;
+    root.mutable_noop();
+    for (int i = 1; i < depth; ++i) {
+      Analyzer wrapper;
+      *wrapper.mutable_logical()->mutable_filter()->mutable_child() = root;
+      root = wrapper;
+    }
+    return root;
+  };
+
+  EXPECT_NO_THROW(validate_analyzer(make_nested_filter(MAX_ANALYZER_DEPTH)));
+  EXPECT_THROW(
+      validate_analyzer(make_nested_filter(MAX_ANALYZER_DEPTH + 1)),
+      std::invalid_argument);
+
+  // Condition nodes also count toward depth.
+  Analyzer cond_depth_limit;
+  Analyzer::Logical::Conditional* conditional =
+      cond_depth_limit.mutable_logical()->mutable_conditional();
+  conditional->mutable_then_analyzer()->mutable_noop();
+  Analyzer::Logical::Condition* cursor = conditional->mutable_condition();
+  // Root Analyzer (1) + Conditional.condition (2) + 62 Not conditions = 64.
+  for (int i = 0; i < MAX_ANALYZER_DEPTH - 2; ++i) {
+    cursor = cursor->mutable_not_();
+  }
+  cursor->set_state(Analyzer::Logical::Condition::MARKET_OPEN);
+  EXPECT_NO_THROW(validate_analyzer(cond_depth_limit));
+
+  Analyzer cond_depth_exceeded;
+  Analyzer::Logical::Conditional* bad_cond =
+      cond_depth_exceeded.mutable_logical()->mutable_conditional();
+  bad_cond->mutable_then_analyzer()->mutable_noop();
+  Analyzer::Logical::Condition* bad_cursor = bad_cond->mutable_condition();
+  for (int i = 0; i < MAX_ANALYZER_DEPTH - 1; ++i) {
+    bad_cursor = bad_cursor->mutable_not_();
+  }
+  bad_cursor->set_state(Analyzer::Logical::Condition::MARKET_OPEN);
+  EXPECT_THROW(validate_analyzer(cond_depth_exceeded), std::invalid_argument);
+
+  // Total node count limit (root Priority + 255 noop children = 256 nodes).
+  Analyzer max_nodes;
+  Analyzer::Logical::Priority* priority =
+      max_nodes.mutable_logical()->mutable_priority();
+  for (int i = 0; i < MAX_ANALYZER_NODES - 1; ++i) {
+    priority->add_children()->mutable_noop();
+  }
+  EXPECT_NO_THROW(validate_analyzer(max_nodes));
+
+  priority->add_children()->mutable_noop();
+  EXPECT_THROW(validate_analyzer(max_nodes), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, EnforcesMaximumWindowSize) {
+  Analyzer valid;
+  Analyzer::Logical::Window* window = valid.mutable_logical()->mutable_window();
+  window->mutable_child()->mutable_noop();
+  window->set_size(MAX_WINDOW_SIZE);
+  EXPECT_NO_THROW(validate_analyzer(valid));
+
+  Analyzer too_large = valid;
+  too_large.mutable_logical()->mutable_window()->set_size(MAX_WINDOW_SIZE + 1);
+  EXPECT_THROW(validate_analyzer(too_large), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, RejectsUnsetConditionKind) {
+  Analyzer unset_condition;
+  Analyzer::Logical::Conditional* conditional =
+      unset_condition.mutable_logical()->mutable_conditional();
+  conditional->mutable_condition();
+  conditional->mutable_then_analyzer()->mutable_noop();
+  EXPECT_THROW(validate_analyzer(unset_condition), std::invalid_argument);
+
+  Analyzer empty_else;
+  Analyzer::Logical::Conditional* else_cond =
+      empty_else.mutable_logical()->mutable_conditional();
+  else_cond->mutable_condition()->set_state(
+      Analyzer::Logical::Condition::MARKET_OPEN);
+  else_cond->mutable_then_analyzer()->mutable_noop();
+  else_cond->mutable_else_analyzer();
+  EXPECT_THROW(validate_analyzer(empty_else), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, ValidatesNegativeZeroLeafOptionsViaLoadAnalyzer) {
+  Analyzer negative_zero_profit;
+  negative_zero_profit.mutable_profit()->set_minimum_profit(-0.0);
+  EXPECT_THROW(
+      (void)load_analyzer(negative_zero_profit), std::invalid_argument);
+
+  Analyzer negative_zero_market_hours;
+  negative_zero_market_hours.mutable_market_hours()->set_open_hour(-0.0f);
+  negative_zero_market_hours.mutable_market_hours()->set_close_hour(15.5f);
+  negative_zero_market_hours.mutable_market_hours()->set_taper_start_hour(
+      -0.0f);
+  negative_zero_market_hours.mutable_market_hours()->set_buy_cutoff_hour(15.0f);
+  EXPECT_NO_THROW(validate_analyzer(negative_zero_market_hours));
+  EXPECT_NO_THROW((void)load_analyzer(negative_zero_market_hours));
+}
+
 } // namespace
 } // namespace howling
