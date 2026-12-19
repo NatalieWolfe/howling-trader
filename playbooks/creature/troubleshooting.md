@@ -3,6 +3,13 @@
 Quick diagnostic checklist when a Telegram failure alert fires or a service
 behaves unexpectedly.
 
+- [1. Received a Telegram `OnFailure` Alert](#1-received-a-telegram-onfailure-alert)
+- [2. OpenBao Fails to Start or Stay Healthy](#2-openbao-fails-to-start-or-stay-healthy)
+- [3. `auth_service` or `simulation_service` Crash-Looping on Startup](#3-auth_service-or-simulation_service-crash-looping-on-startup)
+- [4. `CERTIFICATE_VERIFY_FAILED` on Telegram or Schwab Calls](#4-certificate_verify_failed-on-telegram-or-schwab-calls)
+- [5. Executor Exited Immediately](#5-executor-exited-immediately)
+- [6. Timers Did Not Fire While Logged Out](#6-timers-did-not-fire-while-logged-out)
+
 ## 1. Received a Telegram `OnFailure` Alert
 
 The alert message names the failed unit and includes the last 40 journal lines.

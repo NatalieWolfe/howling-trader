@@ -4,6 +4,10 @@ Schwab refresh tokens expire after 7 days. The scheduled auth refresh jobs
 verify and rotate the stored token and send Telegram reminders when human
 re-authentication is needed.
 
+- [Normal Re-Auth Flow (via Telegram)](#normal-re-auth-flow-via-telegram)
+- [Verify Token Refresh Succeeded](#verify-token-refresh-succeeded)
+- [If `/refresh` Does Not Respond](#if-refresh-does-not-respond)
+
 ## Normal Re-Auth Flow (via Telegram)
 
 1. When `auth_refresh` detects a missing, invalid, or soon-to-expire token

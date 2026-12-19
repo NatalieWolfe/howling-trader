@@ -3,6 +3,12 @@
 Use this playbook when setting up `howling-trader` on a host for the first time
 or migrating from manual runs onto user `systemd` units and timers.
 
+- [Prerequisites](#prerequisites)
+- [1. Configure `infrastructure/.env`](#1-configure-infrastructureenv)
+- [2. Build Images, Bootstrap OpenBao, and Start Core Stack](#2-build-images-bootstrap-openbao-and-start-core-stack)
+- [3. Install and Enable User `systemd` Services and Timers](#3-install-and-enable-user-systemd-services-and-timers)
+- [4. Smoke-Test End-to-End](#4-smoke-test-end-to-end)
+
 ## Prerequisites
 
 - Repo checked out at `~/work/howling-trader` (the `systemd` units assume
@@ -51,7 +57,7 @@ docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml ps
 Back up `infrastructure/secrets/bao/init.json` and
 `infrastructure/secrets/bao/unseal/static.key` into your password manager.
 
-## 3. Install & Enable User `systemd` Services and Timers
+## 3. Install and Enable User `systemd` Services and Timers
 
 Enable lingering so user units run across logouts and reboots:
 

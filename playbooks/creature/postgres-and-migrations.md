@@ -7,7 +7,12 @@ Postgres (`postgres:18-alpine`) stores all trading history, candles, positions,
 > **Warning:** Never pass `-v` / `--volumes` to `docker compose down` unless
 > you intentionally want to wipe the database and Grafana volumes.
 
-## Interactive `psql` Shell & Quick Queries
+- [Interactive `psql` Shell and Quick Queries](#interactive-psql-shell-and-quick-queries)
+- [Schema Migrations](#schema-migrations)
+- [Taking a Logical Backup (`pg_dump`)](#taking-a-logical-backup-pg_dump)
+- [Restoring From a Backup](#restoring-from-a-backup)
+
+## Interactive `psql` Shell and Quick Queries
 
 ```bash
 docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml \

@@ -3,6 +3,10 @@
 Use this playbook to roll out code, configuration, or unit file changes on the
 production host.
 
+- [Routine Deployment](#routine-deployment)
+- [Updating Only `infrastructure/.env`](#updating-only-infrastructureenv)
+- [Rollback](#rollback)
+
 ## Routine Deployment
 
 1. Pull the latest `master`:
@@ -31,16 +35,17 @@ production host.
   `howling-execute.service` run; no restart needed.
 - **Schwab/Telegram credentials:** re-run `bao-bootstrap.sh` (or
   `bazel run //infrastructure:deploy`) so OpenBao KV is updated, then restart
-  affected services:
+  affected services so they re-read secrets at startup:
   ```bash
   cd ~/work/howling-trader/infrastructure
   ./bao-bootstrap.sh
-  docker compose -f docker-compose.yml up -d --force-recreate auth_service
+  docker compose -f docker-compose.yml restart auth_service
   ```
-- **Namecheap / Caddy credentials:** recreate `gateway`:
+- **Namecheap / Caddy credentials:** run `up -d` so Compose picks up the
+  updated `.env` environment variables and recreates `gateway`:
   ```bash
   docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml \
-    up -d --force-recreate gateway
+    up -d gateway
   ```
 
 ## Rollback

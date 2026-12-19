@@ -3,6 +3,12 @@
 Day-to-day commands for inspecting and controlling the user `systemd` services
 and timers installed under `~/.config/systemd/user/`.
 
+- [Unit Overview](#unit-overview)
+- [Check Status and Schedules](#check-status-and-schedules)
+- [View Logs](#view-logs)
+- [Manual Runs and Lifecycle Control](#manual-runs-and-lifecycle-control)
+- [Pausing Automated Trading](#pausing-automated-trading)
+
 ## Unit Overview
 
 | Unit | Role | Schedule / Behavior |
@@ -13,7 +19,7 @@ and timers installed under `~/.config/systemd/user/`.
 | `howling-execute.timer` | Trading session | Mon–Fri 09:00 `America/New_York`; exits early on holidays and 15 min before market close. |
 | `howling-alert@.service` | Failure notifier | Triggered via `OnFailure=howling-alert@%n.service`; sends recent journal logs to Telegram. |
 
-## Check Status & Schedules
+## Check Status and Schedules
 
 ```bash
 systemctl --user status howling-stack.service
@@ -38,7 +44,7 @@ docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml \
   logs -f auth_service
 ```
 
-## Manual Runs & Lifecycle Control
+## Manual Runs and Lifecycle Control
 
 ```bash
 # Run an ad-hoc auth check:
