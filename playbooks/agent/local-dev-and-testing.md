@@ -3,6 +3,10 @@
 Standard build, test, and formatting loop for agents making changes to
 `howling-trader`.
 
+- [Safe Workspace Hygiene](#safe-workspace-hygiene)
+- [Running Tests](#running-tests)
+- [Formatting](#formatting)
+
 ## Safe Workspace Hygiene
 
 - Work in an isolated branch or worktree when preparing PRs; do not leave

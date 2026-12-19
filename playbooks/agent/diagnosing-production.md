@@ -3,6 +3,11 @@
 Read-only diagnostic workflow for agents investigating production failures or
 alerts reported by the operator.
 
+- [Guardrails](#guardrails)
+- [Read-Only Inspection Commands](#read-only-inspection-commands)
+- [Testing Container Config Changes Safely](#testing-container-config-changes-safely)
+- [Reading Trading Data](#reading-trading-data)
+
 ## Guardrails
 
 - **Read-only by default:** inspect container status, logs, health endpoints,
