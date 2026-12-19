@@ -42,6 +42,13 @@ std::set<std::string> json_array_to_string_set(const Json::Value& array) {
   return values;
 }
 
+// Resolves a local JSON Schema `$ref` pointer against the root schema's `$defs`
+// map. Recursive protobuf messages (such as `howling.Analyzer` and
+// `howling.Analyzer.Logical.Condition`) cannot be inlined without infinite
+// nesting, so the schema generator defines each recursive message once under
+// `root["$defs"][<full_name>]` and references it via
+// `{"$ref": "#/$defs/<full_name>"}` per JSON Schema 2020-12:
+// https://json-schema.org/understanding-json-schema/structuring.
 const Json::Value&
 resolve_schema_ref(const Json::Value& root, const Json::Value& node) {
   constexpr std::string_view DEFS_PREFIX = "#/$defs/";
