@@ -11,6 +11,7 @@
 
 #include "data/aggregate.h"
 #include "data/analyzer.h"
+#include "data/analyzer_validator.h"
 #include "data/candle.pb.h"
 #include "data/load_analyzer.h"
 #include "data/market.pb.h"
@@ -36,12 +37,10 @@ grpc::Status validate_request(const SimulateRequest& req) {
   if (req.symbol() == stock::Symbol::SYMBOL_UNSPECIFIED) {
     return invalid_argument("symbol not specified");
   }
-  if (req.analyzer().type_case() == Analyzer::TYPE_NOT_SET) {
-    return invalid_argument("analyzer.type not specified");
-  }
-  if (req.analyzer().type_case() == Analyzer::kZigZag) {
-    return invalid_argument(
-        "zig_zag analyzer is not supported without full history");
+  try {
+    validate_analyzer(req.analyzer());
+  } catch (const std::invalid_argument& e) {
+    return invalid_argument(e.what());
   }
   if (!req.has_start_at()) {
     return invalid_argument("start_at not specified");
@@ -78,8 +77,8 @@ grpc::Status simulation_service::Simulate(
   executor sim_executor{state, executor::disable_real_money};
 
   try {
-    database_pool::scoped_resource db = _db_pool.acquire();
     std::unique_ptr<analyzer> anal = load_analyzer(request->analyzer());
+    database_pool::scoped_resource db = _db_pool.acquire();
 
     for (const std::variant<Candle, Market>& record :
          get_replay(*db, *request)) {
@@ -114,6 +113,8 @@ grpc::Status simulation_service::Simulate(
     }
 
     response->set_final_balance(state.available_funds);
+  } catch (const std::invalid_argument& e) {
+    return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, e.what());
   } catch (const std::exception& e) {
     return grpc::Status(grpc::StatusCode::INTERNAL, e.what());
   } catch (...) {
