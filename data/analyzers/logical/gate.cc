@@ -85,9 +85,10 @@ gate_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
   const double gate_confidence = std::clamp(gate_decision.confidence, 0.0, 1.0);
 
   switch (_options.taper_mode) {
-    case gate_taper_mode::NO_TAPER:
+    case gate_taper_mode::NO_TAPER: {
       if (gate_confidence >= _options.block_threshold) return NO_ACTION;
       return target_decision;
+    }
     case gate_taper_mode::LINEAR_THRESHOLD: {
       if (gate_confidence >= 1.0 || target_confidence <= gate_confidence) {
         return NO_ACTION;
