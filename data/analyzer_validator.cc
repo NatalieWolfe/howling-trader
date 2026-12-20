@@ -47,30 +47,34 @@ void validate_condition(
   check_tree_limits(depth, context);
 
   switch (condition.kind_case()) {
-    case Analyzer::Logical::Condition::kDecision:
+    case Analyzer::Logical::Condition::kDecision: {
       if (condition.decision().has_source()) {
         validate_node(condition.decision().source(), depth + 1, context);
       }
       return;
+    }
     case Analyzer::Logical::Condition::kState:
       return;
-    case Analyzer::Logical::Condition::kAllOf:
+    case Analyzer::Logical::Condition::kAllOf: {
       for (const Analyzer::Logical::Condition& child :
            condition.all_of().conditions()) {
         validate_condition(child, depth + 1, context);
       }
       return;
-    case Analyzer::Logical::Condition::kAnyOf:
+    }
+    case Analyzer::Logical::Condition::kAnyOf: {
       for (const Analyzer::Logical::Condition& child :
            condition.any_of().conditions()) {
         validate_condition(child, depth + 1, context);
       }
       return;
-    case Analyzer::Logical::Condition::kNot:
+    }
+    case Analyzer::Logical::Condition::kNot: {
       if (condition.has_not_()) {
         validate_condition(condition.not_(), depth + 1, context);
       }
       return;
+    }
     case Analyzer::Logical::Condition::KIND_NOT_SET:
       throw std::invalid_argument("Condition kind must be specified.");
     default:
@@ -103,17 +107,19 @@ void validate_logical(
     }
     case Analyzer::Logical::kSignalReference:
       return;
-    case Analyzer::Logical::kPriority:
+    case Analyzer::Logical::kPriority: {
       for (const Analyzer& child : config.priority().children()) {
         validate_node(child, depth + 1, context);
       }
       return;
-    case Analyzer::Logical::kConsensus:
+    }
+    case Analyzer::Logical::kConsensus: {
       for (const Analyzer& child : config.consensus().children()) {
         validate_node(child, depth + 1, context);
       }
       return;
-    case Analyzer::Logical::kWeightedVote:
+    }
+    case Analyzer::Logical::kWeightedVote: {
       for (const Analyzer::Logical::WeightedVote::Entry& entry :
            config.weighted_vote().entries()) {
         if (entry.has_analyzer()) {
@@ -121,6 +127,7 @@ void validate_logical(
         }
       }
       return;
+    }
     case Analyzer::Logical::kConditional: {
       const Analyzer::Logical::Conditional& conditional = config.conditional();
       if (conditional.has_condition()) {
@@ -134,12 +141,13 @@ void validate_logical(
       }
       return;
     }
-    case Analyzer::Logical::kFilter:
+    case Analyzer::Logical::kFilter: {
       if (config.filter().has_child()) {
         validate_node(config.filter().child(), depth + 1, context);
       }
       return;
-    case Analyzer::Logical::kGate:
+    }
+    case Analyzer::Logical::kGate: {
       if (config.gate().has_gate()) {
         validate_node(config.gate().gate(), depth + 1, context);
       }
@@ -147,7 +155,8 @@ void validate_logical(
         validate_node(config.gate().target(), depth + 1, context);
       }
       return;
-    case Analyzer::Logical::kWindow:
+    }
+    case Analyzer::Logical::kWindow: {
       if (config.window().size() > MAX_WINDOW_SIZE) {
         throw std::invalid_argument(
             std::format(
@@ -157,6 +166,7 @@ void validate_logical(
         validate_node(config.window().child(), depth + 1, context);
       }
       return;
+    }
     case Analyzer::Logical::KIND_NOT_SET:
       throw std::invalid_argument("Logical analyzer kind must be specified.");
     default:
@@ -187,9 +197,10 @@ void validate_node(
     case Analyzer::kRsi:
     case Analyzer::kVwap:
       return;
-    case Analyzer::kLogical:
+    case Analyzer::kLogical: {
       validate_logical(analyzer_proto.logical(), depth, context);
       return;
+    }
     case Analyzer::kZigZag:
       throw std::invalid_argument(
           "ZigZag analyzer is not supported without full history.");

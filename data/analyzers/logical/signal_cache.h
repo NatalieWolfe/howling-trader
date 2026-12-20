@@ -52,6 +52,9 @@ public:
   private:
     friend class signal_cache;
 
+    // Transparent hasher enabling heterogeneous std::string_view lookups in
+    // std::unordered_map without allocating a temporary std::string per tick
+    // (std::hash<std::string> is not transparent).
     struct _string_hash {
       using is_transparent = void;
 
