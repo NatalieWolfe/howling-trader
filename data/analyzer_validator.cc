@@ -99,17 +99,19 @@ void collect_free_references_in_analyzer(
       }
       return;
     }
-    case Analyzer::Logical::kPriority:
+    case Analyzer::Logical::kPriority: {
       for (const Analyzer& child : logical.priority().children()) {
         collect_free_references_in_analyzer(child, shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::kConsensus:
+    }
+    case Analyzer::Logical::kConsensus: {
       for (const Analyzer& child : logical.consensus().children()) {
         collect_free_references_in_analyzer(child, shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::kWeightedVote:
+    }
+    case Analyzer::Logical::kWeightedVote: {
       for (const Analyzer::Logical::WeightedVote::Entry& entry :
            logical.weighted_vote().entries()) {
         if (entry.has_analyzer()) {
@@ -118,6 +120,7 @@ void collect_free_references_in_analyzer(
         }
       }
       return;
+    }
     case Analyzer::Logical::kConditional: {
       const Analyzer::Logical::Conditional& conditional = logical.conditional();
       if (conditional.has_condition()) {
@@ -134,13 +137,14 @@ void collect_free_references_in_analyzer(
       }
       return;
     }
-    case Analyzer::Logical::kFilter:
+    case Analyzer::Logical::kFilter: {
       if (logical.filter().has_child()) {
         collect_free_references_in_analyzer(
             logical.filter().child(), shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::kGate:
+    }
+    case Analyzer::Logical::kGate: {
       if (logical.gate().has_gate()) {
         collect_free_references_in_analyzer(
             logical.gate().gate(), shadowed, free_references);
@@ -150,12 +154,14 @@ void collect_free_references_in_analyzer(
             logical.gate().target(), shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::kWindow:
+    }
+    case Analyzer::Logical::kWindow: {
       if (logical.window().has_child()) {
         collect_free_references_in_analyzer(
             logical.window().child(), shadowed, free_references);
       }
       return;
+    }
     default:
       return;
   }
@@ -167,30 +173,34 @@ void collect_free_references_in_condition(
     const std::unordered_set<std::string>& shadowed,
     std::set<std::string>& free_references) {
   switch (condition.kind_case()) {
-    case Analyzer::Logical::Condition::kDecision:
+    case Analyzer::Logical::Condition::kDecision: {
       if (condition.decision().has_source()) {
         collect_free_references_in_analyzer(
             condition.decision().source(), shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::Condition::kAllOf:
+    }
+    case Analyzer::Logical::Condition::kAllOf: {
       for (const Analyzer::Logical::Condition& child :
            condition.all_of().conditions()) {
         collect_free_references_in_condition(child, shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::Condition::kAnyOf:
+    }
+    case Analyzer::Logical::Condition::kAnyOf: {
       for (const Analyzer::Logical::Condition& child :
            condition.any_of().conditions()) {
         collect_free_references_in_condition(child, shadowed, free_references);
       }
       return;
-    case Analyzer::Logical::Condition::kNot:
+    }
+    case Analyzer::Logical::Condition::kNot: {
       if (condition.has_not_()) {
         collect_free_references_in_condition(
             condition.not_(), shadowed, free_references);
       }
       return;
+    }
     default:
       return;
   }
