@@ -248,13 +248,14 @@ std::unique_ptr<condition> build_condition(
     case Analyzer::Logical::Condition::kAnyOf:
       return std::make_unique<any_of_condition>(
           build_condition_group(config.any_of(), load_child, "any_of"));
-    case Analyzer::Logical::Condition::kNot:
+    case Analyzer::Logical::Condition::kNot: {
       if (!config.has_not_()) {
         throw std::invalid_argument(
             "Condition not requires a child condition.");
       }
       return std::make_unique<not_condition>(
           build_condition(config.not_(), load_child));
+    }
     case Analyzer::Logical::Condition::KIND_NOT_SET:
       throw std::invalid_argument("Condition kind must be specified.");
     default:
