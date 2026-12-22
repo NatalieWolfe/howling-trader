@@ -299,6 +299,22 @@ TEST(
   server.release_session();
 }
 
+// Replies with HTTP 503 to a WebSocket upgrade request over TLS while keeping
+// the TCP connection open.
+void send_upgrade_declined_response(
+    asio::ssl::stream<asio::ip::tcp::socket>& tls_stream) {
+  beast::flat_buffer buffer;
+  beast::http::request<beast::http::string_body> req;
+  beast::http::read(tls_stream, buffer, req);
+  beast::http::response<beast::http::string_body> res{
+      beast::http::status::service_unavailable, req.version()};
+  res.set(beast::http::field::content_type, "text/plain");
+  res.keep_alive(true);
+  res.body() = "Service Unavailable";
+  res.prepare_payload();
+  beast::http::write(tls_stream, res);
+}
+
 TEST(WebsocketTest, CloseAfterDeclinedHandshakeDoesNotHangOrThrow) {
   auto cert = testing::make_self_signed_cert();
   asio::io_context server_io_context;
@@ -323,16 +339,7 @@ TEST(WebsocketTest, CloseAfterDeclinedHandshakeDoesNotHangOrThrow) {
       asio::ssl::stream<asio::ip::tcp::socket> tls_stream{
           std::move(socket), server_ssl_ctx};
       tls_stream.handshake(asio::ssl::stream_base::server);
-      beast::flat_buffer buffer;
-      beast::http::request<beast::http::string_body> req;
-      beast::http::read(tls_stream, buffer, req);
-      beast::http::response<beast::http::string_body> res{
-          beast::http::status::service_unavailable, req.version()};
-      res.set(beast::http::field::content_type, "text/plain");
-      res.keep_alive(true);
-      res.body() = "Service Unavailable";
-      res.prepare_payload();
-      beast::http::write(tls_stream, res);
+      send_upgrade_declined_response(tls_stream);
       // Hold the socket open silently after declining the upgrade handshake.
       std::unique_lock lock{release_mutex};
       release_cv.wait_for(lock, 5s, [&]() { return released; });

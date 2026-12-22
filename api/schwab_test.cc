@@ -195,6 +195,23 @@ public:
   }
 
 private:
+  // Replies with HTTP 503 to a WebSocket upgrade request and holds the socket
+  // open silently until stopped or the timeout expires.
+  void _handle_declined_upgrade(
+      asio::ssl::stream<asio::ip::tcp::socket>& tls_stream) {
+    beast::flat_buffer buffer;
+    beast::http::request<beast::http::string_body> req;
+    beast::http::read(tls_stream, buffer, req);
+    beast::http::response<beast::http::string_body> res{
+        beast::http::status::service_unavailable, req.version()};
+    res.set(beast::http::field::content_type, "text/plain");
+    res.keep_alive(true);
+    res.body() = "Service Unavailable";
+    res.prepare_payload();
+    beast::http::write(tls_stream, res);
+    wait_until_stopped_or(5s);
+  }
+
   void _start_accept() {
     _acceptor.async_accept(
         [this](beast::error_code ec, asio::ip::tcp::socket socket) {
@@ -207,20 +224,7 @@ private:
                       std::move(sock), _ssl_ctx};
                   tls_stream.handshake(asio::ssl::stream_base::server);
                   if (_decline_upgrade && _decline_upgrade(current_index)) {
-                    beast::flat_buffer buffer;
-                    beast::http::request<beast::http::string_body> req;
-                    beast::http::read(tls_stream, buffer, req);
-                    beast::http::response<beast::http::string_body> res{
-                        beast::http::status::service_unavailable,
-                        req.version()};
-                    res.set(beast::http::field::content_type, "text/plain");
-                    res.keep_alive(true);
-                    res.body() = "Service Unavailable";
-                    res.prepare_payload();
-                    beast::http::write(tls_stream, res);
-                    // Hold the socket open silently after declining the
-                    // upgrade, reproducing the production failure mode.
-                    wait_until_stopped_or(5s);
+                    _handle_declined_upgrade(tls_stream);
                     return;
                   }
                   server_ws ws{std::move(tls_stream)};

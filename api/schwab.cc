@@ -661,10 +661,9 @@ void stream::_cleanup_connection() {
   }
   _command_cbs.clear();
   _running = false;
-  if (!old_conn) return;
 
   try {
-    old_conn->close();
+    if (old_conn) old_conn->close();
   } catch (const std::exception& err) {
     LOG(WARNING) << "Ignoring error while closing Schwab stream connection: "
                  << err.what();

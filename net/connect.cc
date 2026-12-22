@@ -44,12 +44,13 @@ cancellation make_cancellation(
 
 // Returns true for expected transport or timeout errors during WebSocket close.
 bool closing_error_is_ignorable(const beast::error_code& ec) {
-  return ec == asio::error::operation_aborted || ec == asio::error::eof ||
-      ec == asio::error::broken_pipe || ec == asio::error::connection_reset ||
+  return ec == asio::error::bad_descriptor || ec == asio::error::broken_pipe ||
       ec == asio::error::connection_aborted ||
-      ec == asio::error::not_connected || ec == asio::error::bad_descriptor ||
-      ec == asio::ssl::error::stream_truncated ||
-      ec == beast::websocket::error::closed || ec == beast::error::timeout;
+      ec == asio::error::connection_reset || ec == asio::error::eof ||
+      ec == asio::error::not_connected ||
+      ec == asio::error::operation_aborted ||
+      ec == asio::ssl::error::stream_truncated || ec == beast::error::timeout ||
+      ec == beast::websocket::error::closed;
 }
 
 void configure_keepalive(
