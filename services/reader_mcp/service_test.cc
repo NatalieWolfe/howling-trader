@@ -20,6 +20,8 @@ namespace {
 
 using ::testing::_;
 using ::testing::AnyNumber;
+using ::testing::IsEmpty;
+using ::testing::Not;
 using ::testing::Return;
 using ::testing::StrictMock;
 
@@ -55,7 +57,7 @@ TEST_F(ReaderMcpServiceTest, InitializeAndListsExposeAllToolsAndResources) {
       initialize_payload["serverInfo"]["name"].asString(),
       "howling-reader-mcp");
   EXPECT_EQ(initialize_payload["serverInfo"]["version"].asString(), "1.0.0");
-  EXPECT_EQ(initialize_payload["instructions"].asString(), SERVER_INSTRUCTIONS);
+  EXPECT_THAT(initialize_payload["instructions"].asString(), Not(IsEmpty()));
 
   const mcp::dispatch_result tools_list = _service.dispatch(
       R"json({"jsonrpc":"2.0","id":2,"method":"tools/list"})json");

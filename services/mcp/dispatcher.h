@@ -35,8 +35,7 @@ struct server_info {
   std::string name;
   std::string version;
   /**
-   * @brief Optional usage instructions returned as top-level `instructions` in
-   * the MCP `initialize` result. Omitted when empty.
+   * @brief Optional usage instructions for the MCP. Omitted when empty.
    */
   std::string instructions;
 };
@@ -73,8 +72,8 @@ public:
    * @brief Constructs a dispatcher with the given server identity.
    *
    * @param info
-   *  Server name, version, and optional usage instructions reported during
-   *  `initialize`. `name` and `version` must be non-empty.
+   *  Server metadata reported during `initialize`. `name` and `version` must
+   *  be non-empty.
    *
    * @throws std::invalid_argument - When `info.name` or `info.version` is
    * empty.
