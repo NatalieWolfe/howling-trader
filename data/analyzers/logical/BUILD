@@ -172,6 +172,7 @@ cc_library(
         ":gate",
         ":logical_utils",
         ":priority",
+        ":signal_reference",
         ":weighted_vote",
         ":window",
         "//data:analyzer",
@@ -226,6 +227,35 @@ cc_library(
     deps = [
         "//data:analyzer",
         "//data:stock_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "signal_reference",
+    srcs = ["signal_reference.cc"],
+    hdrs = ["signal_reference.h"],
+    deps = [
+        ":signal_cache",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "signal_reference_test",
+    size = "small",
+    srcs = ["signal_reference_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":signal_cache",
+        ":signal_reference",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
 
