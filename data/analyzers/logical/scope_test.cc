@@ -350,6 +350,9 @@ TEST(ScopeTest, LoadsScopeAndSignalReferenceViaLoadAnalyzerProto) {
   EXPECT_EQ(result.act, action::NO_ACTION);
   EXPECT_DOUBLE_EQ(result.confidence, 0.0);
 
+  Analyzer unbound_proto = make_signal_reference_proto("missing");
+  EXPECT_THROW((void)load_analyzer(unbound_proto), std::invalid_argument);
+
   Analyzer cyclic_proto;
   Analyzer::Logical::Scope* cyclic_scope =
       cyclic_proto.mutable_logical()->mutable_scope();
