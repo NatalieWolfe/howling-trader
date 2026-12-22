@@ -1,6 +1,34 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
+    name = "consensus",
+    srcs = ["consensus.cc"],
+    hdrs = ["consensus.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "consensus_test",
+    size = "small",
+    srcs = ["consensus_test.cc"],
+    deps = [
+        ":consensus",
+        ":fake_analyzer",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "fake_analyzer",
     testonly = True,
     hdrs = ["fake_analyzer.h"],
@@ -46,6 +74,7 @@ cc_library(
     hdrs = ["load_logical_analyzer.h"],
     visibility = ["//data:__pkg__"],
     deps = [
+        ":consensus",
         ":filter",
         ":logical_utils",
         ":priority",
