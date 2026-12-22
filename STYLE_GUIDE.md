@@ -152,7 +152,9 @@ transitions (e.g., coordinating head and tail in a circular buffer), prefer
 All Bazel targets must be `snake_case`.
 
 ## Line Length
-Limit all lines to 80 columns.
+Limit all lines to 80 columns across C++, Bazel, shell scripts, comments, and
+Markdown documentation (except unbreakable URLs or tables where wrapping breaks
+rendering).
 
 ## Indentation
 Use 2 spaces for indentation. Never use tabs. For wrapped lines (continuation
