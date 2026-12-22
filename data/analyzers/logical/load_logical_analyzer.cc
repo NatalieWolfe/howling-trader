@@ -9,6 +9,8 @@
 
 #include "data/analyzer.h"
 #include "data/analyzer.pb.h"
+#include "data/analyzers/logical/condition.h"
+#include "data/analyzers/logical/conditional.h"
 #include "data/analyzers/logical/consensus.h"
 #include "data/analyzers/logical/filter.h"
 #include "data/analyzers/logical/gate.h"
@@ -125,9 +127,28 @@ std::unique_ptr<analyzer> load_logical_analyzer(
       return std::make_unique<weighted_vote_analyzer>(
           std::move(entries), options);
     }
-    case Analyzer::Logical::kConditional:
-      throw std::logic_error(
-          "Logical Conditional analyzer is not yet implemented.");
+    case Analyzer::Logical::kConditional: {
+      const Analyzer::Logical::Conditional& conditional = config.conditional();
+      if (!conditional.has_condition()) {
+        throw std::invalid_argument(
+            "Logical Conditional requires a condition.");
+      }
+      if (!conditional.has_then_analyzer()) {
+        throw std::invalid_argument(
+            "Logical Conditional requires a then_analyzer.");
+      }
+      std::unique_ptr<condition> predicate =
+          build_condition(conditional.condition(), load_child);
+      std::unique_ptr<analyzer> then_analyzer =
+          load_child(conditional.then_analyzer());
+      std::unique_ptr<analyzer> else_analyzer = conditional.has_else_analyzer()
+          ? load_child(conditional.else_analyzer())
+          : nullptr;
+      return std::make_unique<conditional_analyzer>(
+          std::move(predicate),
+          std::move(then_analyzer),
+          std::move(else_analyzer));
+    }
     case Analyzer::Logical::kFilter: {
       const Analyzer::Logical::Filter& filter_proto = config.filter();
       if (!filter_proto.has_child()) {
