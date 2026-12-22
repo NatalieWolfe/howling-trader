@@ -9,6 +9,27 @@ Before editing code or `BUILD` files, follow `STYLE_GUIDE.md` (symlinked at
 includes, and Bazel conventions. See `playbooks/index.md` (especially
 `playbooks/agent/`) for operational and diagnostic runbooks.
 
+## Querying Trading Data
+
+- **Always use `howling-reader-mcp` first** for post-run analysis and any
+  read-only inspection of trades, candles, market quotes, or trading summaries.
+- **Do not run ad-hoc `psql` or `docker exec ... postgres` queries** when
+  `howling-reader-mcp` can answer the question. Only fall back to direct
+  read-only SQL if `howling-reader-mcp` is unavailable or lacks a required
+  field, and note the gap in your report.
+- **Recommended query flow** (see `playbooks/agent/using-mcp-servers.md` for
+  health checks and full details):
+  1. Read resource `howling://symbols` (active symbols, min/max timestamps,
+     trade counts), or `howling://actions` / `howling://schema` for metadata.
+  2. Call `get_trading_summary` for a session/window overview (defaults to the
+     last 24h UTC if `start_time`/`end_time` are omitted).
+  3. Drill down with `get_trades`, `get_candles` (use `bucket_seconds` for
+     multi-day ranges), or `get_market_data`.
+- **Input conventions**: `symbol` and `action` are case-sensitive uppercase
+  enum names (`NVDA`, `BUY`, `SELL`, `HOLD`); timestamps require an explicit
+  ISO-8601 timezone offset (`Z`, `+HH:MM`, or `-HH:MM`); paginated tools
+  default to `limit=100` (max `1000`), `offset=0`, and report `has_more`.
+
 ## Build, Test & Format
 
 - **Full test suite**: `bazel test //...` (CI runs
@@ -32,9 +53,10 @@ includes, and Bazel conventions. See `playbooks/index.md` (especially
   DB), `visualize.cc` (terminal candle/decision viewer), `fetch.cc` (historical
   data downloader).
 - **`services/` binaries**: `oauth/server.cc` (OAuth gRPC+HTTP server + Telegram
-  alerts), `oauth/auth_refresh.cc` (token refresher), `simulation/server.cc`
-  (`SimulationService` gRPC server), `db/schema_upgrade.cc` (database schema
-  migrator).
+  alerts), `oauth/auth_refresh.cc` (token refresher), `reader_mcp/server.cc`
+  (`howling-reader-mcp` read-only trading DB MCP server),
+  `simulation/server.cc` (`SimulationService` gRPC server),
+  `db/schema_upgrade.cc` (database schema migrator).
 - **Scripts & Compose**: `schedule_trade.sh` (market-open orchestrator invoking
   `services-up`, `auth-refresh`, `execute`), `fetch.sh` (batch wrapper around
   `bazel-bin/howling_tools/fetch`), `infrastructure/docker-compose.yml` (full
@@ -61,8 +83,9 @@ includes, and Bazel conventions. See `playbooks/index.md` (especially
   `update_2.sql`–`update_5.sql`); **`oauth/` & `oauth/proto/`**
   (`auth_service.proto`, gRPC/HTTP OAuth, Telegram);
   **`simulation/` & `proto/`** (`simulation_service.proto`); **`security/`**
-  (OpenBao KV/Transit/PKI `bao_client`); **`mcp/`** (MCP `2025-03-26` JSON-RPC
-  2.0 `http_server`, `dispatcher`, tool/resource handlers).
+  (OpenBao KV/Transit/PKI `bao_client`); **`mcp/` & `reader_mcp/`** (MCP
+  `2025-03-26` JSON-RPC 2.0 `http_server`, `dispatcher`, tool/resource
+  handlers, and the read-only `howling-reader-mcp` server).
 - **`infrastructure/` & `grafana/`**: `docker-compose.yml`, `env.example`,
   `containers.bzl`, `multirun.bzl`, `local-*.sh`; `grafana/` provisioning YAML
   and `dashboards/candlestick.json`.
