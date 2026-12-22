@@ -34,6 +34,11 @@ inline constexpr int MCP_RESOURCE_NOT_FOUND = -32002;
 struct server_info {
   std::string name;
   std::string version;
+  /**
+   * @brief Optional usage instructions returned as top-level `instructions` in
+   * the MCP `initialize` result. Omitted when empty.
+   */
+  std::string instructions;
 };
 
 /**
@@ -68,8 +73,8 @@ public:
    * @brief Constructs a dispatcher with the given server identity.
    *
    * @param info
-   *  Server name and version reported during `initialize`. Both fields must be
-   *  non-empty.
+   *  Server name, version, and optional usage instructions reported during
+   *  `initialize`. `name` and `version` must be non-empty.
    *
    * @throws std::invalid_argument - When `info.name` or `info.version` is
    * empty.
@@ -102,7 +107,7 @@ public:
   void register_resource(std::unique_ptr<resource_handler> handler);
 
   /**
-   * @brief Returns the configured server name and version.
+   * @brief Returns the configured server metadata.
    */
   [[nodiscard]] const server_info& info() const { return _server_info; }
 

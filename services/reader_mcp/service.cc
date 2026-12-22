@@ -19,7 +19,8 @@ reader_mcp_service::reader_mcp_service(reader_db_pool& db_pool)
     : _dispatcher(
           mcp::server_info{
               .name = std::string(SERVER_NAME),
-              .version = std::string(SERVER_VERSION)}) {
+              .version = std::string(SERVER_VERSION),
+              .instructions = std::string(SERVER_INSTRUCTIONS)}) {
   _dispatcher.register_tool(std::make_unique<get_candles_handler>(db_pool));
   _dispatcher.register_tool(std::make_unique<get_market_data_handler>(db_pool));
   _dispatcher.register_tool(std::make_unique<get_trades_handler>(db_pool));

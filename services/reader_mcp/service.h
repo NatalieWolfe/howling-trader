@@ -9,6 +9,18 @@ namespace howling::reader_mcp {
 
 inline constexpr std::string_view SERVER_NAME = "howling-reader-mcp";
 inline constexpr std::string_view SERVER_VERSION = "1.0.0";
+inline constexpr std::string_view SERVER_INSTRUCTIONS =
+    "Read-only interface to the Howling trading PostgreSQL database. Prefer "
+    "these tools and resources over direct psql queries for post-run analysis "
+    "and inspecting trades, candles, or market quotes. Start broad: read "
+    "howling://symbols to discover active symbols and time bounds (or "
+    "howling://actions and howling://schema for metadata), call "
+    "get_trading_summary for a session overview, then drill down with "
+    "get_trades, get_candles (use bucket_seconds for multi-day ranges), or "
+    "get_market_data. Conventions: symbol and action are case-sensitive "
+    "uppercase enum names (e.g. NVDA, BUY, SELL, HOLD); timestamps require an "
+    "ISO-8601 timezone offset (Z or +/-HH:MM); paginated tools default to "
+    "limit=100 (max 1000) with offset and has_more.";
 
 /**
  * @brief Owns the MCP dispatcher and registers all read-only trading database
