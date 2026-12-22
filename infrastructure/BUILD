@@ -8,9 +8,7 @@ package_group(
 )
 
 exports_files([
-    "Caddyfile",
     "bao/config.hcl",
-    "caddy/Dockerfile",
     "containers.bzl",
     "docker-compose.yml",
     "env-file.sh",
@@ -21,9 +19,7 @@ sh_binary(
     name = "compose-up",
     srcs = ["local-up.sh"],
     data = [
-        "Caddyfile",
         "bao/config.hcl",
-        "caddy/Dockerfile",
         "docker-compose.yml",
         "//grafana:dashboards",
         "//grafana:provisioning",
@@ -34,10 +30,8 @@ sh_binary(
     name = "compose-deploy",
     srcs = ["deploy.sh"],
     data = [
-        "Caddyfile",
         "bao-bootstrap.sh",
         "bao/config.hcl",
-        "caddy/Dockerfile",
         "docker-compose.yml",
         "env-file.sh",
         "//grafana:dashboards",
@@ -56,9 +50,7 @@ sh_binary(
     name = "compose-run",
     srcs = ["local-run.sh"],
     data = [
-        "Caddyfile",
         "bao/config.hcl",
-        "caddy/Dockerfile",
         "docker-compose.yml",
         "//grafana:dashboards",
         "//grafana:provisioning",
@@ -108,7 +100,6 @@ multirun(
     args = [
         "-d",
         "auth_service",
-        "gateway",
         "grafana",
         "reader_mcp",
         "simulation_service",

@@ -54,11 +54,11 @@ Common causes:
   and verify `curl -sS http://127.0.0.1:8200/v1/pki/ca/pem` returns a PEM block.
 - **AppRole login rejected**: rotate the service's credentials per
   [OpenBao Secrets & Recovery](openbao-secrets-and-recovery.md).
-- **`gateway` stuck in `Created`**: `gateway` waits for `auth_service` to report
-  `healthy`. Once `auth_service` recovers, run:
-  ```bash
-  docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml up -d
-  ```
+- **`https://den.lupine.farm` returns `502`/`503`**: reverse proxying and TLS
+  are managed by the standalone `den-gateway` service in `den-infra`. Confirm
+  `den-gateway` is healthy (`systemctl --user status den-gateway.service`) and
+  that `howling-auth` / `howling-grafana` are healthy and attached to the shared
+  `proxy` Docker network (`docker network inspect proxy`).
 
 ## 4. `CERTIFICATE_VERIFY_FAILED` on Telegram or Schwab Calls
 

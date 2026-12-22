@@ -41,12 +41,8 @@ production host.
   ./bao-bootstrap.sh
   docker compose -f docker-compose.yml restart auth_service
   ```
-- **Namecheap / Caddy credentials:** run `up -d` so Compose picks up the
-  updated `.env` environment variables and recreates `gateway`:
-  ```bash
-  docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml \
-    up -d gateway
-  ```
+- **Namecheap / Caddy TLS credentials:** managed outside this repository in
+  `NatalieWolfe/den-infra` (`services/gateway/.env` and `den-gateway.service`).
 
 ## Rollback
 

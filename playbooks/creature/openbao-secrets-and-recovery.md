@@ -16,7 +16,7 @@ material lives under `infrastructure/secrets/bao/` (gitignored, mode `0700`).
 |---|---|
 | `infrastructure/secrets/bao/unseal/static.key` | 32-byte static auto-unseal key required to decrypt Raft data on startup. |
 | `infrastructure/secrets/bao/init.json` | Initial `root_token` and `recovery_keys_b64` used by `bao-bootstrap.sh`. |
-| `infrastructure/.env` | Source credentials (Schwab, Telegram, Namecheap, optional `BAO_BACKUP_KEY`). |
+| `infrastructure/.env` | Source credentials (Schwab, Telegram, optional `BAO_BACKUP_KEY`). |
 
 Store copies of `static.key` and `init.json` in your password manager. If you
 prefer not to leave `init.json` on disk, delete it after saving the root token
