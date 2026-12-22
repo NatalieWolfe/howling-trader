@@ -18,10 +18,11 @@ re-authentication is needed.
    replies with a Schwab authorize link pointing back to
    `https://den.lupine.farm/schwab/oauth-callback`.
 4. Open the link, sign in to Schwab, and approve access.
-5. `gateway` (Caddy) forwards the callback to `auth_service`, which exchanges
-   the authorization code, encrypts the new refresh token via OpenBao Transit,
-   stores it in Postgres with a 7-day `expires_at`, and sends a Telegram
-   confirmation.
+5. The standalone `den-gateway` Caddy reverse proxy (managed in `den-infra`)
+   forwards the callback over the shared `proxy` Docker network to
+   `auth_service` (`howling-auth:8080`), which exchanges the authorization code,
+   encrypts the new refresh token via OpenBao Transit, stores it in Postgres
+   with a 7-day `expires_at`, and sends a Telegram confirmation.
 
 ## Verify Token Refresh Succeeded
 
@@ -42,9 +43,11 @@ docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml \
 
 ## If `/refresh` Does Not Respond
 
-1. Verify `auth_service` and `gateway` are healthy:
+1. Verify `auth_service` and the standalone `den-gateway` (in `den-infra`) are
+   healthy:
    ```bash
    docker compose -f ~/work/howling-trader/infrastructure/docker-compose.yml ps
+   systemctl --user status den-gateway.service
    ```
 2. Check `auth_service` logs for Telegram polling or TLS errors:
    ```bash

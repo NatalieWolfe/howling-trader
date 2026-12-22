@@ -66,12 +66,14 @@ services:
     image: howling-auth-service:latest
     restart: unless-stopped
     ports:
-      - "8080:8080"
       - "50051:50051"
     networks:
       default:
         aliases:
           - howling-oauth.howling-app.svc.cluster.local
+      proxy:
+        aliases:
+          - howling-auth
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,38 +105,6 @@ services:
       - "--db_encryption_key_name=default"
       - "--logging_always_flush"
       - "--schwab_oauth_redirect_url=https://den.lupine.farm/schwab/oauth-callback"
-
-  gateway:
-    build:
-      context: ./caddy
-    restart: unless-stopped
-    ports:
-      - "443:443"
-    environment:
-      NAMECHEAP_API_KEY: "${NAMECHEAP_API_KEY:-}"
-      NAMECHEAP_USER: "${NAMECHEAP_USER:-}"
-      NAMECHEAP_CLIENT_IP: "${NAMECHEAP_CLIENT_IP:-}"
-    entrypoint:
-      - /bin/sh
-      - -eu
-      - -c
-      - |
-        : "$${NAMECHEAP_API_KEY:?NAMECHEAP_API_KEY is required (set in environment or infrastructure/.env)}"
-        : "$${NAMECHEAP_USER:?NAMECHEAP_USER is required (set in environment or infrastructure/.env)}"
-        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      auth_service:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/status > /dev/null 2>&1 || exit 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
 
   auth_refresh:
     image: howling-auth-refresh:latest
@@ -270,8 +240,11 @@ services:
     image: grafana/grafana:13.2.1
     container_name: howling-grafana
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:3000:3000"
+    networks:
+      default:
+      proxy:
+        aliases:
+          - howling-grafana
     depends_on:
       postgres:
         condition: service_healthy
@@ -299,8 +272,10 @@ services:
       - ../grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
 
+networks:
+  proxy:
+    external: true
+
 volumes:
   postgres_data:
   grafana_data:
-  caddy_data:
-  caddy_config:

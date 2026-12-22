@@ -64,9 +64,8 @@ includes, and Bazel conventions. See `playbooks/index.md` (especially
   (OpenBao KV/Transit/PKI `bao_client`); **`mcp/`** (MCP `2025-03-26` JSON-RPC
   2.0 `http_server`, `dispatcher`, tool/resource handlers).
 - **`infrastructure/` & `grafana/`**: `docker-compose.yml`, `env.example`,
-  `Caddyfile`, `caddy/Dockerfile`, `containers.bzl`, `multirun.bzl`,
-  `local-*.sh`; `grafana/` provisioning YAML and
-  `dashboards/candlestick.json`.
+  `containers.bzl`, `multirun.bzl`, `local-*.sh`; `grafana/` provisioning YAML
+  and `dashboards/candlestick.json`.
 - **Foundation & config**: `cli/` (ANSI terminal printing), `containers/`
   (`buffered_stream`, `circular_buffer`, `resource_pool`, `vector`),
   `environment/` (`init`, `configuration`, `runfiles`), `files/` (filesystem

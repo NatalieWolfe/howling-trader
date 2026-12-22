@@ -16,6 +16,10 @@ or migrating from manual runs onto user `systemd` units and timers.
 - Docker (`/usr/bin/docker`) with Compose v2, `bazel`, `jq`, `curl`, and
   `openssl` installed.
 - Host CA bundle present at `/etc/ssl/certs/ca-certificates.crt`.
+- Shared external Docker network `proxy` created once on the host
+  (`docker network create proxy`), with the standalone Caddy reverse proxy
+  (`den-gateway.service`) managed in `NatalieWolfe/den-infra` (`services/gateway/`)
+  handling TLS and routing for `den.lupine.farm`.
 
 ## 1. Configure `infrastructure/.env`
 
@@ -30,7 +34,6 @@ chmod 600 infrastructure/.env
 Required keys:
 - `SCHWAB_API_KEY`, `SCHWAB_API_SECRET`
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
-- `NAMECHEAP_API_KEY`, `NAMECHEAP_USER` (and optional `NAMECHEAP_CLIENT_IP`)
 - `TRADER_STOCKS` (`ALL` or comma-separated symbols), `TRADER_ANALYZER`,
   `TRADER_ACCOUNT`, `TRADER_USE_REAL_MONEY`
 - Optional `BAO_BACKUP_KEY` to restore a previously exported Transit key so
