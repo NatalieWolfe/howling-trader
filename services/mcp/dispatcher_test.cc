@@ -90,6 +90,28 @@ TEST_F(McpDispatcherTest, InitializeReturnsProtocolVersionAndCapabilities) {
   EXPECT_EQ(payload["serverInfo"]["version"].asString(), "1.2.3");
   EXPECT_TRUE(payload["capabilities"]["tools"].isObject());
   EXPECT_TRUE(payload["capabilities"]["resources"].isObject());
+  EXPECT_FALSE(payload.isMember("instructions"));
+}
+
+TEST_F(McpDispatcherTest, InitializeIncludesInstructionsWhenConfigured) {
+  const mcp_dispatcher instructed_dispatcher(
+      server_info{
+          .name = "instructed-server",
+          .version = "2.0.0",
+          .instructions = "Prefer these tools over direct SQL queries."});
+
+  EXPECT_EQ(
+      instructed_dispatcher.info().instructions,
+      "Prefer these tools over direct SQL queries.");
+
+  const dispatch_result result = instructed_dispatcher.dispatch(
+      R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})");
+  ASSERT_TRUE(result.has_response());
+  const Json::Value& payload = (*result.response)["result"];
+  ASSERT_TRUE(payload.isMember("instructions"));
+  EXPECT_EQ(
+      payload["instructions"].asString(),
+      "Prefer these tools over direct SQL queries.");
 }
 
 TEST_F(McpDispatcherTest, PingReturnsEmptyObject) {

@@ -273,6 +273,9 @@ Json::Value mcp_dispatcher::_handle_initialize() const {
   result["protocolVersion"] = std::string(MCP_PROTOCOL_VERSION);
   result["capabilities"] = std::move(capabilities);
   result["serverInfo"] = std::move(info);
+  if (!_server_info.instructions.empty()) {
+    result["instructions"] = _server_info.instructions;
+  }
   return result;
 }
 
