@@ -66,7 +66,7 @@ Work broad-to-narrow so responses stay concise and focused:
 5. **Inspect service logs for errors and warnings (read-only)**
    - Check container status/restarts (`docker ps -a --filter name=howling-`)
      and scan logs from the run across services (`executor`, `auth_service`,
-     `auth_refresh`, `reader_mcp`, `simulation_service`, `gateway`, `bao`,
+     `auth_refresh`, `reader_mcp`, `simulation_service`, `proxy`, `bao`,
      `postgres`) for errors, warnings, reconnects, failed requests, or
      unexpected shutdowns.
    - Correlate log anomalies with candle/quote gaps or unexpected trade
