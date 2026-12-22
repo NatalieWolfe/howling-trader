@@ -26,7 +26,7 @@ rather than direct `psql` queries.
   `systemd` units, database state, or secrets. If `howling-reader-mcp` is down,
   check `curl -i -sS http://127.0.0.1:8081/status` and
   `docker logs howling-reader_mcp-1 --tail 50` and report the failure to the
-  operator.
+  wolf.
 
 ## Step-by-Step Workflow
 
@@ -63,15 +63,21 @@ Work broad-to-narrow so responses stay concise and focused:
    - Call `get_market_data` around specific trade timestamps when checking
      bid/ask spread or execution slippage.
 
-5. **Correlate with execution logs (optional, read-only)**
-   - If trade counts, gaps, or fill timing look unexpected, inspect read-only
-     container or session logs (e.g., `docker logs` on `execute` or
-     `auth_service`) for analyzer decisions, reconnects, or shutdown events.
+5. **Inspect service logs for errors and warnings (read-only)**
+   - Check container status/restarts (`docker ps -a --filter name=howling-`)
+     and scan logs from the run across services (`executor`, `auth_service`,
+     `auth_refresh`, `reader_mcp`, `simulation_service`, `gateway`, `bao`,
+     `postgres`) for errors, warnings, reconnects, failed requests, or
+     unexpected shutdowns.
+   - Correlate log anomalies with candle/quote gaps or unexpected trade
+     behavior, and flag concrete bugs or operational issues that may need
+     fixing.
 
 6. **Summarize findings clearly**
    - Report session window (UTC and market hours context), mode (live vs.
      dry-run), per-symbol activity, notable trades or missed opportunities,
-     data quality observations (candle/quote gaps), and any follow-up actions.
+     data quality observations (candle/quote gaps), service errors/warnings
+     requiring attention, and any follow-up fixes or actions.
 
 ## Input Conventions Quick Reference
 
@@ -81,5 +87,5 @@ Work broad-to-narrow so responses stay concise and focused:
   or `-HH:MM`). All responses return UTC timestamps ending in `Z`.
 - Paginated tools default to `limit=100` (max `1000`), `offset=0`, and report
   `has_more`.
-- See `playbooks/agent/using-mcp-servers.md` and `services/reader_mcp/README.md`
-  for full tool schemas and troubleshooting.
+- See `playbooks/agent/using-mcp-servers.md` and
+  `services/reader_mcp/README.md` for full tool schemas and troubleshooting.
