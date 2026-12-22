@@ -4,10 +4,11 @@
 (`.bazelversion`), Bzlmod (`MODULE.bazel`, `MODULE.bazel.lock`), and BoringSSL
 (`.bazelrc`).
 
-Before editing code or `BUILD` files, follow `STYLE_GUIDE.md` (symlinked at
-`.gemini/styleguide.md`) and `.clang-format` for C++23 naming, Doxygen comments,
-includes, and Bazel conventions. See `playbooks/index.md` (especially
-`playbooks/agent/`) for operational and diagnostic runbooks.
+Before editing code, scripts, `BUILD` files, or Markdown docs, follow
+`STYLE_GUIDE.md` (symlinked at `.gemini/styleguide.md`) and `.clang-format`
+for C++23 naming, Doxygen comments, includes, Bazel conventions, and 80-column
+line wrapping. See `playbooks/index.md` (especially `playbooks/agent/`) for
+operational and diagnostic runbooks.
 
 ## Querying Trading Data
 
