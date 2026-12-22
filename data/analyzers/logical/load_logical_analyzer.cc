@@ -9,9 +9,33 @@
 #include "data/analyzer.pb.h"
 #include "data/analyzers/logical/filter.h"
 #include "data/analyzers/logical/logical_utils.h"
+#include "data/analyzers/logical/window.h"
 #include "data/trade.pb.h"
 
 namespace howling::logical {
+namespace {
+
+window_mode to_window_mode(Analyzer::Logical::Window::Mode proto_mode) {
+  switch (proto_mode) {
+    case Analyzer::Logical::Window::MODE_UNSPECIFIED:
+    case Analyzer::Logical::Window::TOP_MEAN_CONFIDENCE:
+      return window_mode::TOP_MEAN_CONFIDENCE;
+    case Analyzer::Logical::Window::MAJORITY_VOTE:
+      return window_mode::MAJORITY_VOTE;
+    case Analyzer::Logical::Window::ALL_AGREE:
+      return window_mode::ALL_AGREE;
+    case Analyzer::Logical::Window::CONSECUTIVE:
+      return window_mode::CONSECUTIVE;
+    default:
+      throw std::invalid_argument(
+          std::format(
+              "Unknown Logical Window mode: {} ({}).",
+              Analyzer::Logical::Window::Mode_Name(proto_mode),
+              static_cast<int>(proto_mode)));
+  }
+}
+
+} // namespace
 
 std::unique_ptr<analyzer> load_logical_analyzer(
     const Analyzer::Logical& config, const analyzer_loader& load_child) {
@@ -60,8 +84,19 @@ std::unique_ptr<analyzer> load_logical_analyzer(
     }
     case Analyzer::Logical::kGate:
       throw std::logic_error("Logical Gate analyzer is not yet implemented.");
-    case Analyzer::Logical::kWindow:
-      throw std::logic_error("Logical Window analyzer is not yet implemented.");
+    case Analyzer::Logical::kWindow: {
+      const Analyzer::Logical::Window& window_proto = config.window();
+      if (!window_proto.has_child()) {
+        throw std::invalid_argument(
+            "Logical Window requires a child analyzer.");
+      }
+      window_options options;
+      options.size = window_proto.size();
+      options.minimum_samples = window_proto.minimum_samples();
+      options.mode = to_window_mode(window_proto.mode());
+      return std::make_unique<window_analyzer>(
+          load_child(window_proto.child()), options);
+    }
     case Analyzer::Logical::KIND_NOT_SET:
       throw std::invalid_argument("Logical analyzer kind must be specified.");
     default:
