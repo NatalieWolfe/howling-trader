@@ -143,14 +143,18 @@ class mock_schwab_server {
 public:
   using session_handler =
       std::function<void(int, mock_schwab_server&, server_ws&)>;
+  using decline_upgrade_predicate = std::function<bool(int)>;
 
   mock_schwab_server(
-      const net::testing::self_signed_cert& cert, session_handler handler)
+      const net::testing::self_signed_cert& cert,
+      session_handler handler,
+      decline_upgrade_predicate decline_upgrade = nullptr)
       : _ssl_ctx{asio::ssl::context::tls_server},
         _acceptor{
             _io_context,
             asio::ip::tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0}},
-        _handler{std::move(handler)} {
+        _handler{std::move(handler)},
+        _decline_upgrade{std::move(decline_upgrade)} {
     _ssl_ctx.use_certificate_chain(asio::buffer(cert.cert_pem));
     _ssl_ctx.use_private_key(
         asio::buffer(cert.key_pem), asio::ssl::context::pem);
@@ -191,6 +195,23 @@ public:
   }
 
 private:
+  // Replies with HTTP 503 to a WebSocket upgrade request and holds the socket
+  // open silently until stopped or the timeout expires.
+  void _handle_declined_upgrade(
+      asio::ssl::stream<asio::ip::tcp::socket>& tls_stream) {
+    beast::flat_buffer buffer;
+    beast::http::request<beast::http::string_body> req;
+    beast::http::read(tls_stream, buffer, req);
+    beast::http::response<beast::http::string_body> res{
+        beast::http::status::service_unavailable, req.version()};
+    res.set(beast::http::field::content_type, "text/plain");
+    res.keep_alive(true);
+    res.body() = "Service Unavailable";
+    res.prepare_payload();
+    beast::http::write(tls_stream, res);
+    wait_until_stopped_or(5s);
+  }
+
   void _start_accept() {
     _acceptor.async_accept(
         [this](beast::error_code ec, asio::ip::tcp::socket socket) {
@@ -199,8 +220,14 @@ private:
           _session_threads.emplace_back(
               [this, current_index, sock = std::move(socket)]() mutable {
                 try {
-                  server_ws ws{std::move(sock), _ssl_ctx};
-                  ws.next_layer().handshake(asio::ssl::stream_base::server);
+                  asio::ssl::stream<asio::ip::tcp::socket> tls_stream{
+                      std::move(sock), _ssl_ctx};
+                  tls_stream.handshake(asio::ssl::stream_base::server);
+                  if (_decline_upgrade && _decline_upgrade(current_index)) {
+                    _handle_declined_upgrade(tls_stream);
+                    return;
+                  }
+                  server_ws ws{std::move(tls_stream)};
                   ws.accept();
                   _handler(current_index, *this, ws);
                 } catch (...) {
@@ -217,6 +244,7 @@ private:
   uint16_t _port = 0;
   int _connection_index = 0;
   session_handler _handler;
+  decline_upgrade_predicate _decline_upgrade;
   mutable std::mutex _mutex;
   std::condition_variable _release_cv;
   bool _stopping = false;
@@ -774,6 +802,100 @@ TEST(
   EXPECT_EQ(received_markets[3].ask_lots(), 0);
   EXPECT_DOUBLE_EQ(received_markets[3].last(), 0.0);
   EXPECT_EQ(received_markets[3].last_lots(), 0);
+}
+
+TEST(SchwabStreamTest, DeclinedUpgradeOnReconnectRecoversWithBackoff) {
+  auto cert = net::testing::make_self_signed_cert();
+
+  std::mutex recorded_mutex;
+  std::vector<double> received_closes;
+  std::condition_variable data_cv;
+  std::atomic_int declined_count = 0;
+
+  mock_schwab_server server{
+      cert,
+      [&](int conn_index, mock_schwab_server& srv, server_ws& ws) {
+        Json::Value login = read_json_frame(ws);
+        write_json_frame(ws, make_response_envelope(login));
+        for (int i = 0; i < 2; ++i) {
+          Json::Value sub = read_json_frame(ws);
+          write_json_frame(ws, make_response_envelope(sub));
+        }
+
+        if (conn_index == 0) {
+          write_json_frame(ws, make_chart_message("AAPL", 101.5));
+          // Drop the TCP socket to trigger reconnect.
+          beast::error_code ec;
+          ws.next_layer().next_layer().shutdown(
+              asio::ip::tcp::socket::shutdown_send, ec);
+          ws.next_layer().next_layer().close(ec);
+        } else {
+          write_json_frame(ws, make_chart_message("AAPL", 202.5));
+          srv.wait_until_stopped_or(5s);
+        }
+      },
+      [&](int conn_index) {
+        if (conn_index == 1) {
+          ++declined_count;
+          return true;
+        }
+        return false;
+      }};
+
+  std::atomic_int session_calls = 0;
+  scoped_streamer_session_provider session_guard{[&]() {
+    int next_id = ++session_calls;
+    return make_test_session(server.port(), "token-" + std::to_string(next_id));
+  }};
+
+  stream_options options{
+      .websocket_options =
+          {.connect_timeout = 5s,
+           .read_timeout = 2s,
+           .write_timeout = 5s,
+           .ca_cert_pem = cert.cert_pem},
+      .reconnect_backoff =
+          {.initial_delay = 25ms,
+           .maximum_delay = 100ms,
+           .deadline = std::chrono::steady_clock::duration::max(),
+           .exponent = 2.0},
+  };
+
+  stream schwab_stream{std::move(options)};
+  schwab_stream.on_chart([&](stock::Symbol, Candle candle) {
+    {
+      std::lock_guard lock{recorded_mutex};
+      received_closes.push_back(candle.close());
+    }
+    data_cv.notify_all();
+  });
+
+  const std::chrono::steady_clock::time_point started =
+      std::chrono::steady_clock::now();
+  std::jthread worker([&]() {
+    schwab_stream.start([&]() { schwab_stream.add_symbol(stock::AAPL); });
+  });
+
+  {
+    std::unique_lock lock{recorded_mutex};
+    ASSERT_TRUE(data_cv.wait_for(
+        lock, 5s, [&]() { return received_closes.size() >= 2; }));
+  }
+  const std::chrono::steady_clock::duration elapsed =
+      std::chrono::steady_clock::now() - started;
+
+  schwab_stream.stop();
+  server.stop();
+
+  // Recovery must not stall for the 5s write_timeout during cleanup.
+  EXPECT_LT(elapsed, 3s);
+  EXPECT_EQ(declined_count.load(), 1);
+  EXPECT_GE(session_calls.load(), 3);
+
+  std::lock_guard lock{recorded_mutex};
+  ASSERT_GE(received_closes.size(), 2u);
+  EXPECT_EQ(received_closes[0], 101.5);
+  EXPECT_EQ(received_closes[1], 202.5);
 }
 
 class fake_schwab_http_server {

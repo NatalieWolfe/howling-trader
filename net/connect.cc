@@ -42,10 +42,14 @@ cancellation make_cancellation(
   return cancellation{};
 }
 
+// Returns true for expected transport or timeout errors during WebSocket close.
 bool closing_error_is_ignorable(const beast::error_code& ec) {
-  return ec == asio::error::operation_aborted || ec == asio::error::eof ||
-      ec == asio::error::broken_pipe || ec == asio::error::connection_reset ||
-      ec == asio::ssl::error::stream_truncated ||
+  return ec == asio::error::bad_descriptor || ec == asio::error::broken_pipe ||
+      ec == asio::error::connection_aborted ||
+      ec == asio::error::connection_reset || ec == asio::error::eof ||
+      ec == asio::error::not_connected ||
+      ec == asio::error::operation_aborted ||
+      ec == asio::ssl::error::stream_truncated || ec == beast::error::timeout ||
       ec == beast::websocket::error::closed;
 }
 
@@ -254,11 +258,13 @@ void websocket::connect(const url& target_url) {
     throw beast::system_error{asio::error::operation_aborted};
   }
 
+  _handshake_completed = false;
   _configure_tls(target_url);
   asio::ip::tcp::resolver::results_type endpoints = _resolve_host(target_url);
   _connect_tcp(endpoints);
   _handshake_tls();
   _handshake_websocket(target_url);
+  _handshake_completed = true;
 }
 
 std::string websocket::read() {
@@ -296,7 +302,12 @@ void websocket::write(std::string_view message) {
 }
 
 void websocket::close() {
-  if (_cancellation.is_cancelled()) return;
+  if (_cancellation.is_cancelled() || !_handshake_completed) {
+    _handshake_completed = false;
+    _close_socket();
+    return;
+  }
+  _handshake_completed = false;
 
   try {
     run_with_timeout(
@@ -309,6 +320,7 @@ void websocket::close() {
         },
         [this]() { _close_socket(); });
   } catch (const beast::system_error& err) {
+    _close_socket();
     if (closing_error_is_ignorable(err.code())) {
       LOG(INFO) << "Ignoring error while closing WebSocket: [" << err.code()
                 << "] " << err.what();

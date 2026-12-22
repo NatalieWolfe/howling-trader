@@ -22,6 +22,7 @@
 #include "boost/beast/core/error.hpp"
 #include "boost/beast/core/flat_buffer.hpp"
 #include "boost/beast/core/stream_traits.hpp"
+#include "boost/beast/http.hpp"
 #include "boost/beast/websocket.hpp"
 #include "boost/beast/websocket/ssl.hpp"
 #include "net/test_tls_cert.h"
@@ -294,6 +295,117 @@ TEST(
       std::chrono::steady_clock::now() - started;
   EXPECT_LT(elapsed, 2s);
   EXPECT_TRUE(ws->cancellation().is_cancelled());
+
+  server.release_session();
+}
+
+// Replies with HTTP 503 to a WebSocket upgrade request over TLS while keeping
+// the TCP connection open.
+void send_upgrade_declined_response(
+    asio::ssl::stream<asio::ip::tcp::socket>& tls_stream) {
+  beast::flat_buffer buffer;
+  beast::http::request<beast::http::string_body> req;
+  beast::http::read(tls_stream, buffer, req);
+  beast::http::response<beast::http::string_body> res{
+      beast::http::status::service_unavailable, req.version()};
+  res.set(beast::http::field::content_type, "text/plain");
+  res.keep_alive(true);
+  res.body() = "Service Unavailable";
+  res.prepare_payload();
+  beast::http::write(tls_stream, res);
+}
+
+TEST(WebsocketTest, CloseAfterDeclinedHandshakeDoesNotHangOrThrow) {
+  auto cert = testing::make_self_signed_cert();
+  asio::io_context server_io_context;
+  asio::ssl::context server_ssl_ctx{asio::ssl::context::tls_server};
+  server_ssl_ctx.use_certificate_chain(asio::buffer(cert.cert_pem));
+  server_ssl_ctx.use_private_key(
+      asio::buffer(cert.key_pem), asio::ssl::context::pem);
+  asio::ip::tcp::acceptor acceptor{
+      server_io_context,
+      asio::ip::tcp::endpoint{asio::ip::make_address("127.0.0.1"), 0}};
+  const uint16_t port = acceptor.local_endpoint().port();
+
+  std::mutex release_mutex;
+  std::condition_variable release_cv;
+  bool released = false;
+  std::jthread server_thread([&]() {
+    beast::error_code ec;
+    asio::ip::tcp::socket socket{server_io_context};
+    acceptor.accept(socket, ec);
+    if (ec) return;
+    try {
+      asio::ssl::stream<asio::ip::tcp::socket> tls_stream{
+          std::move(socket), server_ssl_ctx};
+      tls_stream.handshake(asio::ssl::stream_base::server);
+      send_upgrade_declined_response(tls_stream);
+      // Hold the socket open silently after declining the upgrade handshake.
+      std::unique_lock lock{release_mutex};
+      release_cv.wait_for(lock, 5s, [&]() { return released; });
+    } catch (...) {
+      // Expected when the client closes the socket.
+    }
+  });
+
+  websocket_options options{
+      .connect_timeout = 5s,
+      .read_timeout = 5s,
+      .write_timeout = 5s,
+      .ca_cert_pem = cert.cert_pem,
+  };
+  websocket ws{options};
+  try {
+    ws.connect(
+        {.service = std::to_string(port),
+         .host = "127.0.0.1",
+         .target = "/ws"});
+    FAIL() << "Expected connect() to fail when peer declines upgrade.";
+  } catch (const beast::system_error& err) {
+    EXPECT_EQ(err.code(), beast::websocket::error::upgrade_declined);
+  }
+
+  const std::chrono::steady_clock::time_point close_started =
+      std::chrono::steady_clock::now();
+  EXPECT_NO_THROW(ws.close());
+  const std::chrono::steady_clock::duration close_elapsed =
+      std::chrono::steady_clock::now() - close_started;
+  EXPECT_LT(close_elapsed, 1s);
+
+  {
+    std::lock_guard lock{release_mutex};
+    released = true;
+  }
+  release_cv.notify_all();
+}
+
+TEST(WebsocketTest, CloseIgnoresTimeoutWhenPeerNeverRespondsToCloseFrame) {
+  auto cert = testing::make_self_signed_cert();
+  loopback_tls_server server{cert, [](loopback_tls_server& srv, server_ws&) {
+                               // Stay silent after accepting the WebSocket so
+                               // the close handshake times out.
+                               srv.wait_until_released();
+                             }};
+
+  websocket_options options{
+      .connect_timeout = 5s,
+      .read_timeout = 5s,
+      .write_timeout = 150ms,
+      .ca_cert_pem = cert.cert_pem,
+  };
+  std::unique_ptr<websocket> ws = make_websocket(
+      {.service = std::to_string(server.port()),
+       .host = "127.0.0.1",
+       .target = "/ws"},
+      options);
+
+  const std::chrono::steady_clock::time_point close_started =
+      std::chrono::steady_clock::now();
+  EXPECT_NO_THROW(ws->close());
+  const std::chrono::steady_clock::duration close_elapsed =
+      std::chrono::steady_clock::now() - close_started;
+  EXPECT_GE(close_elapsed, 100ms);
+  EXPECT_LT(close_elapsed, 2s);
 
   server.release_session();
 }

@@ -121,8 +121,12 @@ public:
   void write(std::string_view message);
 
   /**
-   * @brief Performs a normal WebSocket close handshake if not already
-   * cancelled.
+   * @brief Closes the WebSocket connection, performing a normal WebSocket close
+   * handshake if the handshake completed and cancellation has not been
+   * requested, or closing the underlying socket directly otherwise.
+   *
+   * Expected transport and timeout errors during teardown are logged and
+   * ignored.
    */
   void close();
 
@@ -153,6 +157,7 @@ private:
   boost::asio::ip::tcp::resolver _resolver;
   boost::asio::ssl::context _ssl_context;
   stream_type _stream;
+  bool _handshake_completed = false;
 };
 
 /**
