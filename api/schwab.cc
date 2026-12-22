@@ -242,14 +242,6 @@ streamer_session_info fetch_default_session_info(const cancellation& cancel) {
   };
 }
 
-stream_options make_default_stream_options() {
-  stream_options options;
-  options.websocket_options.read_timeout =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          to_std_chrono(absl::GetFlag(FLAGS_schwab_stream_read_timeout)));
-  return options;
-}
-
 Json::Value make_order(
     std::string_view instruction,
     const api_connection::order_parameters& params) {
@@ -516,7 +508,15 @@ void api_connection::place_sell(const order_parameters& params) {
 
 // MARK: stream
 
-stream::stream() : stream(make_default_stream_options()) {}
+stream_options default_stream_options() {
+  stream_options options;
+  options.websocket_options.read_timeout =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          to_std_chrono(absl::GetFlag(FLAGS_schwab_stream_read_timeout)));
+  return options;
+}
+
+stream::stream() : stream(default_stream_options()) {}
 
 stream::stream(stream_options options) : _options{std::move(options)} {
   _options.websocket_options.parent_cancellation = _cancellation;
@@ -564,13 +564,17 @@ void stream::start(std::function<void()> callback) {
   } guard{*this};
 
   bool initial_callback_invoked = false;
+  bool peer_closed = false;
   int reconnect_attempt = 0;
-  while (!_is_stopping()) {
+  while (!_is_stopping() && !peer_closed) {
     if (!_connect_with_backoff(
-            callback, initial_callback_invoked, reconnect_attempt)) {
+            callback,
+            initial_callback_invoked,
+            reconnect_attempt,
+            peer_closed)) {
       break;
     }
-    _run_message_loop(reconnect_attempt);
+    _run_message_loop(reconnect_attempt, peer_closed);
     _cleanup_connection();
   }
 }
@@ -578,13 +582,14 @@ void stream::start(std::function<void()> callback) {
 bool stream::_connect_with_backoff(
     const std::function<void()>& callback,
     bool& initial_callback_invoked,
-    int& reconnect_attempt) {
+    int& reconnect_attempt,
+    bool& peer_closed) {
   try {
     backoff(_options.reconnect_backoff, [&]() {
       _establish_connection(
-          callback, initial_callback_invoked, reconnect_attempt);
+          callback, initial_callback_invoked, reconnect_attempt, peer_closed);
     });
-    return !_is_stopping();
+    return !_is_stopping() && !peer_closed;
   } catch (const retry_cancelled_error&) {
     LOG(INFO) << "Schwab stream stopped cleanly.";
     return false;
@@ -597,7 +602,8 @@ bool stream::_connect_with_backoff(
 void stream::_establish_connection(
     const std::function<void()>& callback,
     bool& initial_callback_invoked,
-    int& reconnect_attempt) {
+    int& reconnect_attempt,
+    bool& peer_closed) {
   _received_healthy_traffic = false;
   _subscribed_on_current_conn.clear();
   try {
@@ -634,6 +640,13 @@ void stream::_establish_connection(
       reconnect_attempt = 0;
     }
   } catch (const std::exception& err) {
+    if (_is_terminal_close(err)) {
+      LOG(INFO) << "Schwab stream closed cleanly by peer; stopping without "
+                << "reconnecting.";
+      peer_closed = true;
+      _cleanup_connection();
+      return;
+    }
     _handle_stream_error(err);
     _cleanup_connection();
     if (_is_stopping()) return;
@@ -642,14 +655,22 @@ void stream::_establish_connection(
   }
 }
 
-void stream::_run_message_loop(int& reconnect_attempt) {
+void stream::_run_message_loop(int& reconnect_attempt, bool& peer_closed) {
   try {
     while (!_is_stopping()) {
       _process_message();
       _received_healthy_traffic = true;
       reconnect_attempt = 0;
     }
-  } catch (const std::exception& err) { _handle_stream_error(err); }
+  } catch (const std::exception& err) {
+    if (_is_terminal_close(err)) {
+      LOG(INFO) << "Schwab stream closed cleanly by peer; stopping without "
+                << "reconnecting.";
+      peer_closed = true;
+      return;
+    }
+    _handle_stream_error(err);
+  }
   if (!_is_stopping()) ++reconnect_attempt;
 }
 
@@ -691,6 +712,16 @@ void stream::_handle_stream_error(const std::exception& err) {
   }
   LOG(ERROR) << "Schwab stream error: " << err.what()
              << "; scheduling reconnect.";
+}
+
+// Returns true when the peer closed the WebSocket cleanly and the caller's
+// predicate instructs the stream to exit instead of reconnecting.
+bool stream::_is_terminal_close(const std::exception& err) const {
+  if (_is_stopping() || !_options.should_exit_on_close) return false;
+  const auto* sys_err = dynamic_cast<const boost::system::system_error*>(&err);
+  return sys_err != nullptr &&
+      sys_err->code() == beast::websocket::error::closed &&
+      _options.should_exit_on_close();
 }
 
 void stream::stop() {
