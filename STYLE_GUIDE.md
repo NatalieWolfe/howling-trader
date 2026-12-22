@@ -97,8 +97,9 @@ Use `#pragma once` for all header guards.
 Do not use `using` declarations or `using namespace` in header files. Always
 fully qualify types or matchers.
 
-Do not expose internal functions in headers just to add testing. Prefer instead
-to test the methods users of that header are expected to use.
+Do not expose internal functions or constants in headers just for testing. Keep
+implementation details in `.cc` files and test observable behavior through the
+public interface instead.
 
 Do not put large inline functions into headers to avoid creating .cc files.
 Inline functions in headers should be short, one or two lines.
