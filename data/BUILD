@@ -166,6 +166,7 @@ cc_library(
         "//data/analyzers:rsi",
         "//data/analyzers:vwap",
         "//data/analyzers:zig_zag",
+        "//data/analyzers/logical:load_logical_analyzer",
     ],
 )
 
