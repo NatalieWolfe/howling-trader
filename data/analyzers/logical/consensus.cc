@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -21,18 +22,13 @@ struct vote_tally {
   action act = action::NO_ACTION;
   int count = 0;
   double sum_confidence = 0.0;
-  double min_confidence = 0.0;
-  double max_confidence = 0.0;
+  double min_confidence = std::numeric_limits<double>::max();
+  double max_confidence = std::numeric_limits<double>::lowest();
 
   void record(double confidence) {
     const double safe_confidence = std::isfinite(confidence) ? confidence : 0.0;
-    if (count == 0) {
-      min_confidence = safe_confidence;
-      max_confidence = safe_confidence;
-    } else {
-      min_confidence = std::min(min_confidence, safe_confidence);
-      max_confidence = std::max(max_confidence, safe_confidence);
-    }
+    min_confidence = std::min(min_confidence, safe_confidence);
+    max_confidence = std::max(max_confidence, safe_confidence);
     ++count;
     sum_confidence += safe_confidence;
   }
