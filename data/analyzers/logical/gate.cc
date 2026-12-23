@@ -72,11 +72,8 @@ gate_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
   if (_options.passthrough_gate_sell && gate_decision.act == action::SELL) {
     return std::isfinite(gate_decision.confidence) ? gate_decision : NO_ACTION;
   }
-  if (!_is_gated(target_decision.act)) {
-    return std::isfinite(target_decision.confidence) ? target_decision
-                                                     : NO_ACTION;
-  }
   if (!std::isfinite(target_decision.confidence)) return NO_ACTION;
+  if (!_is_gated(target_decision.act)) return target_decision;
   if (gate_decision.act != action::HOLD) return target_decision;
   if (!std::isfinite(gate_decision.confidence)) return NO_ACTION;
 
@@ -90,9 +87,7 @@ gate_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
       return target_decision;
     }
     case gate_taper_mode::LINEAR_THRESHOLD: {
-      if (gate_confidence >= 1.0 || target_confidence <= gate_confidence) {
-        return NO_ACTION;
-      }
+      if (target_confidence <= gate_confidence) return NO_ACTION;
       const double scaled = std::clamp(
           (target_confidence - gate_confidence) / (1.0 - gate_confidence),
           0.0,
