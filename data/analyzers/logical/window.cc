@@ -59,7 +59,6 @@ struct action_stats {
 
 std::optional<action_stats>
 accumulate_decisions(const circular_buffer<decision>& buffer) {
-  // Accumulate decisions.
   action_stats stats;
   for (const decision entry : buffer) {
     const int action_index = active_action_index(entry.act);
@@ -153,11 +152,11 @@ decision window_analyzer::_evaluate_top_mean_confidence(
     const std::optional<double> mean =
         mean_confidence(stats->confidence_sums[i], stats->action_counts[i]);
     if (!mean.has_value()) return NO_ACTION;
-    if (!best_mean.has_value() || *mean > *best_mean) {
+    if (mean > best_mean) {
       tied = false;
       best_action = ACTIVE_ACTIONS[i];
-      best_mean = *mean;
-    } else if (*mean == *best_mean) {
+      best_mean = mean;
+    } else if (mean == best_mean) {
       tied = true;
     }
   }
