@@ -48,6 +48,7 @@ cc_library(
     deps = [
         ":filter",
         ":logical_utils",
+        ":window",
         "//data:analyzer",
         "//data:analyzer_cc_proto",
         "//data:trade_cc_proto",
@@ -72,5 +73,34 @@ cc_library(
     deps = [
         "//data:analyzer",
         "//data:stock_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "window",
+    srcs = ["window.cc"],
+    hdrs = ["window.h"],
+    deps = [
+        "//containers:circular_buffer",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "window_test",
+    size = "small",
+    srcs = ["window_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":window",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
