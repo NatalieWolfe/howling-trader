@@ -27,10 +27,10 @@ struct vote_tally {
 
   void record(double confidence) {
     const double safe_confidence = std::isfinite(confidence) ? confidence : 0.0;
-    min_confidence = std::min(min_confidence, safe_confidence);
-    max_confidence = std::max(max_confidence, safe_confidence);
     ++count;
     sum_confidence += safe_confidence;
+    min_confidence = std::min(min_confidence, safe_confidence);
+    max_confidence = std::max(max_confidence, safe_confidence);
   }
 };
 
