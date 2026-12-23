@@ -260,6 +260,7 @@ void run() {
     return;
   }
 
+  const system_clock::time_point market_closed_at = *hours.market_closed_at;
   auto watcher = std::make_unique<market_watch>();
 
   std::jthread candle_streamer([&]() {
@@ -271,18 +272,23 @@ void run() {
       if (candle_duration != 60s) {
         throw std::runtime_error("Unexpected candle duration received!");
       }
-      state.time_now.store(to_std_chrono(candle.opened_at()) + candle_duration);
+      const system_clock::time_point candle_end =
+          to_std_chrono(candle.opened_at()) + candle_duration;
+      state.time_now.store(candle_end);
       add_next_minute(state.market[symbol], candle);
-      decision d = anal->analyze(symbol, state);
 
+      decision d = NO_ACTION;
       std::optional<trading_state::position> trade = std::nullopt;
       trading::Action trade_act = trading::ACTION_UNSPECIFIED;
-      if (d.act == action::BUY) {
-        trade = e.buy(symbol, m);
-        trade_act = trading::BUY;
-      } else if (d.act == action::SELL) {
-        trade = e.sell(symbol, m);
-        trade_act = trading::SELL;
+      if (candle_end < market_closed_at) {
+        d = anal->analyze(symbol, state);
+        if (d.act == action::BUY) {
+          trade = e.buy(symbol, m);
+          trade_act = trading::BUY;
+        } else if (d.act == action::SELL) {
+          trade = e.sell(symbol, m);
+          trade_act = trading::SELL;
+        }
       }
 
       if (trade) {

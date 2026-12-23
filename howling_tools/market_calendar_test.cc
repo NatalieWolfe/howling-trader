@@ -64,35 +64,35 @@ TEST(MarketCalendarTest, CurrentMarketDateHandlesDstTransitions) {
 }
 
 TEST(MarketCalendarTest, ResolveShutdownDeadlineRegularDayEstAndEdt) {
-  // Regular EST day: 09:30-16:00 EST (14:30-21:00 UTC) -> 15:45 EST (20:45
+  // Regular EST day: 09:30-16:00 EST (14:30-21:00 UTC) -> 17:00 EST (22:00
   // UTC).
   const schwab::market_hours est_day{
       .market_date = "2026-11-20",
       .market_opened_at = make_utc(2026, 11, 20, 14, 30),
       .market_closed_at = make_utc(2026, 11, 20, 21, 0),
   };
-  EXPECT_EQ(resolve_shutdown_deadline(est_day), make_utc(2026, 11, 20, 20, 45));
+  EXPECT_EQ(resolve_shutdown_deadline(est_day), make_utc(2026, 11, 20, 22, 0));
 
-  // Regular EDT day: 09:30-16:00 EDT (13:30-20:00 UTC) -> 15:45 EDT (19:45
+  // Regular EDT day: 09:30-16:00 EDT (13:30-20:00 UTC) -> 17:00 EDT (21:00
   // UTC).
   const schwab::market_hours edt_day{
       .market_date = "2026-07-15",
       .market_opened_at = make_utc(2026, 7, 15, 13, 30),
       .market_closed_at = make_utc(2026, 7, 15, 20, 0),
   };
-  EXPECT_EQ(resolve_shutdown_deadline(edt_day), make_utc(2026, 7, 15, 19, 45));
+  EXPECT_EQ(resolve_shutdown_deadline(edt_day), make_utc(2026, 7, 15, 21, 0));
 }
 
 TEST(MarketCalendarTest, ResolveShutdownDeadlineEarlyCloseHalfDay) {
   // Day after Thanksgiving (2026-11-27, EST): 09:30-13:00 EST (14:30-18:00 UTC)
-  // -> 12:45 EST (17:45 UTC).
+  // -> 14:00 EST (19:00 UTC).
   const schwab::market_hours early_close{
       .market_date = "2026-11-27",
       .market_opened_at = make_utc(2026, 11, 27, 14, 30),
       .market_closed_at = make_utc(2026, 11, 27, 18, 0),
   };
   EXPECT_EQ(
-      resolve_shutdown_deadline(early_close), make_utc(2026, 11, 27, 17, 45));
+      resolve_shutdown_deadline(early_close), make_utc(2026, 11, 27, 19, 0));
 }
 
 TEST(MarketCalendarTest, ResolveShutdownDeadlineClosedHolidayReturnsNullopt) {
