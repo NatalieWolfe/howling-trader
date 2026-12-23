@@ -48,6 +48,7 @@ cc_library(
     deps = [
         ":filter",
         ":logical_utils",
+        ":priority",
         ":window",
         "//data:analyzer",
         "//data:analyzer_cc_proto",
@@ -63,6 +64,34 @@ cc_library(
         "//data:analyzer",
         "//data:trade_cc_proto",
         "@protobuf",
+    ],
+)
+
+cc_library(
+    name = "priority",
+    srcs = ["priority.cc"],
+    hdrs = ["priority.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "priority_test",
+    size = "small",
+    srcs = ["priority_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":priority",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
 

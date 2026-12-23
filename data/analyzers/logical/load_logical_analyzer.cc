@@ -1,14 +1,17 @@
 #include "data/analyzers/logical/load_logical_analyzer.h"
 
+#include <cstddef>
 #include <format>
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "data/analyzer.h"
 #include "data/analyzer.pb.h"
 #include "data/analyzers/logical/filter.h"
 #include "data/analyzers/logical/logical_utils.h"
+#include "data/analyzers/logical/priority.h"
 #include "data/analyzers/logical/window.h"
 #include "data/trade.pb.h"
 
@@ -49,9 +52,16 @@ std::unique_ptr<analyzer> load_logical_analyzer(
     case Analyzer::Logical::kSignalReference:
       throw std::logic_error(
           "Logical SignalReference analyzer is not yet implemented.");
-    case Analyzer::Logical::kPriority:
-      throw std::logic_error(
-          "Logical Priority analyzer is not yet implemented.");
+    case Analyzer::Logical::kPriority: {
+      const Analyzer::Logical::Priority& priority_config = config.priority();
+      std::vector<std::unique_ptr<analyzer>> children;
+      children.reserve(
+          static_cast<std::size_t>(priority_config.children_size()));
+      for (const Analyzer& child_proto : priority_config.children()) {
+        children.push_back(load_child(child_proto));
+      }
+      return std::make_unique<priority_analyzer>(std::move(children));
+    }
     case Analyzer::Logical::kConsensus:
       throw std::logic_error(
           "Logical Consensus analyzer is not yet implemented.");
