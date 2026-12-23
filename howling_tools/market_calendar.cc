@@ -12,7 +12,7 @@
 namespace howling {
 namespace {
 
-constexpr std::chrono::minutes SHUTDOWN_LEAD_TIME{15};
+constexpr std::chrono::hours POST_MARKET_COLLECTION_DURATION{1};
 
 } // namespace
 
@@ -35,7 +35,7 @@ resolve_shutdown_deadline(const schwab::market_hours& hours) {
             "is missing.",
             hours.market_date));
   }
-  return *hours.market_closed_at - SHUTDOWN_LEAD_TIME;
+  return *hours.market_closed_at + POST_MARKET_COLLECTION_DURATION;
 }
 
 } // namespace howling

@@ -1,6 +1,34 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
+    name = "consensus",
+    srcs = ["consensus.cc"],
+    hdrs = ["consensus.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "consensus_test",
+    size = "small",
+    srcs = ["consensus_test.cc"],
+    deps = [
+        ":consensus",
+        ":fake_analyzer",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "fake_analyzer",
     testonly = True,
     hdrs = ["fake_analyzer.h"],
@@ -41,13 +69,47 @@ cc_test(
 )
 
 cc_library(
+    name = "gate",
+    srcs = ["gate.cc"],
+    hdrs = ["gate.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "gate_test",
+    size = "small",
+    srcs = ["gate_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":gate",
+        ":load_logical_analyzer",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "load_logical_analyzer",
     srcs = ["load_logical_analyzer.cc"],
     hdrs = ["load_logical_analyzer.h"],
     visibility = ["//data:__pkg__"],
     deps = [
+        ":consensus",
         ":filter",
+        ":gate",
         ":logical_utils",
+        ":priority",
+        ":weighted_vote",
+        ":window",
         "//data:analyzer",
         "//data:analyzer_cc_proto",
         "//data:trade_cc_proto",
@@ -66,11 +128,98 @@ cc_library(
 )
 
 cc_library(
+    name = "priority",
+    srcs = ["priority.cc"],
+    hdrs = ["priority.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "priority_test",
+    size = "small",
+    srcs = ["priority_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":priority",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "signal_cache",
     srcs = ["signal_cache.cc"],
     hdrs = ["signal_cache.h"],
     deps = [
         "//data:analyzer",
         "//data:stock_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "weighted_vote",
+    srcs = ["weighted_vote.cc"],
+    hdrs = ["weighted_vote.h"],
+    deps = [
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "weighted_vote_test",
+    size = "small",
+    srcs = ["weighted_vote_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":weighted_vote",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "window",
+    srcs = ["window.cc"],
+    hdrs = ["window.h"],
+    deps = [
+        "//containers:circular_buffer",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "window_test",
+    size = "small",
+    srcs = ["window_test.cc"],
+    deps = [
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        ":window",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
     ],
 )
