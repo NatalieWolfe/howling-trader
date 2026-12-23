@@ -161,6 +161,33 @@ TEST(
   EXPECT_EQ(zero_win.act, action::BUY);
   EXPECT_DOUBLE_EQ(zero_win.confidence, 0.0);
   EXPECT_EQ(zero_and_nan.analyze(stock::AAPL, state).act, action::NO_ACTION);
+
+  // Out-of-range or infinite confidences fail closed across modes even when a
+  // mean across samples would otherwise fall in [0.0, 1.0].
+  for (const window_mode mode : {
+           window_mode::TOP_MEAN_CONFIDENCE,
+           window_mode::MAJORITY_VOTE,
+           window_mode::ALL_AGREE,
+           window_mode::CONSECUTIVE,
+       }) {
+    window_analyzer invalid_confidences(
+        std::make_unique<fake_analyzer>(std::vector<decision>{
+            {.act = action::BUY, .confidence = 1.0},
+            {.act = action::BUY, .confidence = -0.5},
+            {.act = action::BUY, .confidence = 1.5},
+            {.act = action::BUY,
+             .confidence = std::numeric_limits<double>::infinity()},
+        }),
+        window_options{.size = 2, .minimum_samples = 2, .mode = mode});
+    EXPECT_EQ(
+        invalid_confidences.analyze(stock::AAPL, state).act, action::NO_ACTION);
+    EXPECT_EQ(
+        invalid_confidences.analyze(stock::AAPL, state).act, action::NO_ACTION);
+    EXPECT_EQ(
+        invalid_confidences.analyze(stock::AAPL, state).act, action::NO_ACTION);
+    EXPECT_EQ(
+        invalid_confidences.analyze(stock::AAPL, state).act, action::NO_ACTION);
+  }
 }
 
 TEST(WindowAnalyzerTest, MajorityVoteModeRequiresStrictMajority) {

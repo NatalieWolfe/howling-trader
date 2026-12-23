@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <format>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -45,6 +46,45 @@ bool is_valid_mode(window_mode mode_value) {
       return true;
   }
   return false;
+}
+
+bool is_valid_confidence(double confidence) {
+  return std::isfinite(confidence) && confidence >= 0.0 && confidence <= 1.0;
+}
+
+struct action_stats {
+  std::array<std::size_t, 3> action_counts = {0, 0, 0};
+  std::array<double, 3> confidence_sums = {0.0, 0.0, 0.0};
+};
+
+std::optional<action_stats>
+accumulate_decisions(const circular_buffer<decision>& buffer) {
+  // Accumulate decisions.
+  action_stats stats;
+  for (const decision entry : buffer) {
+    const int action_index = active_action_index(entry.act);
+    if (action_index < 0) continue;
+    if (!is_valid_confidence(entry.confidence)) return std::nullopt;
+    ++stats.action_counts[static_cast<std::size_t>(action_index)];
+    stats.confidence_sums[static_cast<std::size_t>(action_index)] +=
+        entry.confidence;
+  }
+  return stats;
+}
+
+std::optional<double>
+mean_confidence(double confidence_sum, std::size_t count) {
+  if (count == 0) return std::nullopt;
+  const double mean = confidence_sum / static_cast<double>(count);
+  if (!is_valid_confidence(mean)) return std::nullopt;
+  return mean;
+}
+
+decision
+mean_action_confidence(action act, double confidence_sum, std::size_t count) {
+  const std::optional<double> mean = mean_confidence(confidence_sum, count);
+  if (!mean.has_value()) return NO_ACTION;
+  return {.act = act, .confidence = *mean};
 }
 
 } // namespace
@@ -101,57 +141,43 @@ decision window_analyzer::_evaluate_window(
 
 decision window_analyzer::_evaluate_top_mean_confidence(
     const circular_buffer<decision>& buffer) const {
-  std::array<std::size_t, 3> counts = {0, 0, 0};
-  std::array<double, 3> confidence_sums = {0.0, 0.0, 0.0};
+  const std::optional<action_stats> stats = accumulate_decisions(buffer);
+  if (!stats.has_value()) return NO_ACTION;
 
-  for (const decision entry : buffer) {
-    const int index = active_action_index(entry.act);
-    if (index < 0) continue;
-    ++counts[static_cast<std::size_t>(index)];
-    confidence_sums[static_cast<std::size_t>(index)] += entry.confidence;
-  }
-
-  bool has_best = false;
   bool tied = false;
   action best_action = action::NO_ACTION;
-  double best_mean = 0.0;
+  std::optional<double> best_mean;
 
   for (std::size_t i = 0; i < ACTIVE_ACTIONS.size(); ++i) {
-    if (counts[i] == 0) continue;
-    const double mean = confidence_sums[i] / static_cast<double>(counts[i]);
-    if (!std::isfinite(mean)) return NO_ACTION;
-    if (!has_best || mean > best_mean) {
-      has_best = true;
+    if (stats->action_counts[i] == 0) continue;
+    const std::optional<double> mean =
+        mean_confidence(stats->confidence_sums[i], stats->action_counts[i]);
+    if (!mean.has_value()) return NO_ACTION;
+    if (!best_mean.has_value() || *mean > *best_mean) {
       tied = false;
       best_action = ACTIVE_ACTIONS[i];
-      best_mean = mean;
-    } else if (mean == best_mean) {
+      best_mean = *mean;
+    } else if (*mean == *best_mean) {
       tied = true;
     }
   }
 
-  if (!has_best || tied) return NO_ACTION;
-  return {.act = best_action, .confidence = best_mean};
+  if (!best_mean.has_value() || tied) return NO_ACTION;
+  return {.act = best_action, .confidence = *best_mean};
 }
 
 decision window_analyzer::_evaluate_majority_vote(
     const circular_buffer<decision>& buffer) const {
-  std::array<std::size_t, 3> counts = {0, 0, 0};
-  std::array<double, 3> confidence_sums = {0.0, 0.0, 0.0};
-
-  for (const decision entry : buffer) {
-    const int index = active_action_index(entry.act);
-    if (index < 0) continue;
-    ++counts[static_cast<std::size_t>(index)];
-    confidence_sums[static_cast<std::size_t>(index)] += entry.confidence;
-  }
+  const std::optional<action_stats> stats = accumulate_decisions(buffer);
+  if (!stats.has_value()) return NO_ACTION;
 
   const std::size_t total = buffer.size();
   for (std::size_t i = 0; i < ACTIVE_ACTIONS.size(); ++i) {
-    if (counts[i] * 2 > total) {
-      const double mean = confidence_sums[i] / static_cast<double>(counts[i]);
-      if (!std::isfinite(mean)) return NO_ACTION;
-      return {.act = ACTIVE_ACTIONS[i], .confidence = mean};
+    if (stats->action_counts[i] * 2 > total) {
+      return mean_action_confidence(
+          ACTIVE_ACTIONS[i],
+          stats->confidence_sums[i],
+          stats->action_counts[i]);
     }
   }
   return NO_ACTION;
@@ -166,13 +192,13 @@ decision window_analyzer::_evaluate_all_agree(
   double confidence_sum = 0.0;
   for (std::size_t i = 0; i < total; ++i) {
     const decision entry = buffer[static_cast<uint32_t>(i)];
-    if (entry.act != target_action) return NO_ACTION;
+    if (entry.act != target_action || !is_valid_confidence(entry.confidence)) {
+      return NO_ACTION;
+    }
     confidence_sum += entry.confidence;
   }
 
-  const double mean = confidence_sum / static_cast<double>(total);
-  if (!std::isfinite(mean)) return NO_ACTION;
-  return {.act = target_action, .confidence = mean};
+  return mean_action_confidence(target_action, confidence_sum, total);
 }
 
 decision window_analyzer::_evaluate_consecutive(
@@ -187,13 +213,13 @@ decision window_analyzer::_evaluate_consecutive(
   double confidence_sum = 0.0;
   for (std::size_t i = start; i < total; ++i) {
     const decision entry = buffer[static_cast<uint32_t>(i)];
-    if (entry.act != target_action) return NO_ACTION;
+    if (entry.act != target_action || !is_valid_confidence(entry.confidence)) {
+      return NO_ACTION;
+    }
     confidence_sum += entry.confidence;
   }
 
-  const double mean = confidence_sum / static_cast<double>(required);
-  if (!std::isfinite(mean)) return NO_ACTION;
-  return {.act = target_action, .confidence = mean};
+  return mean_action_confidence(target_action, confidence_sum, required);
 }
 
 } // namespace howling::logical
