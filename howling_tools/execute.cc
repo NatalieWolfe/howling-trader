@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 
 #include "absl/flags/flag.h"
 #include "absl/log/log.h"
@@ -260,7 +262,12 @@ void run() {
     return;
   }
 
-  auto watcher = std::make_unique<market_watch>();
+  const system_clock::time_point market_closed_at = *hours.market_closed_at;
+  schwab::stream_options stream_options = schwab::default_stream_options();
+  stream_options.should_exit_on_close = [market_closed_at]() {
+    return system_clock::now() >= market_closed_at;
+  };
+  auto watcher = std::make_unique<market_watch>(std::move(stream_options));
 
   std::jthread candle_streamer([&]() {
     auto anal = load_analyzer(absl::GetFlag(FLAGS_analyzer));
@@ -332,26 +339,35 @@ void run() {
     }
   });
 
+  cancellation session_cancel = cancellation::with_parent(cancel);
+  std::atomic_bool stream_closed{false};
   std::jthread watcher_thread([&]() {
     vector<stock::Symbol> all_stocks;
     for (stock::Symbol symbol : list_stock_symbols()) {
       all_stocks.push_back(symbol);
     }
     watcher->start(all_stocks);
+    stream_closed.store(true);
+    session_cancel.cancel();
   });
 
   // Wait for the trading state to catch up with wall-clock time while honoring
   // the session shutdown deadline and cancellation signals.
   std::optional<shutdown_reason> reason = wait_for_catch_up(
-      [&state]() { return state.time_now.load(); }, *shutdown_deadline, cancel);
+      [&state]() { return state.time_now.load(); },
+      *shutdown_deadline,
+      session_cancel);
   if (!reason.has_value()) {
-    // Wait until the wall-clock session shutdown deadline or cancellation.
-    reason = wait_for_shutdown(*shutdown_deadline, cancel);
+    // Wait until the wall-clock session shutdown deadline, cancellation, or
+    // clean peer disconnect.
+    reason = wait_for_shutdown(*shutdown_deadline, session_cancel);
   }
 
-  if (*reason == shutdown_reason::STOP_REQUESTED) {
+  if (cancel.is_cancelled()) {
     LOG(INFO) << "Shutting down due to cancellation request (signal "
               << cancel.received_signal() << ").";
+  } else if (stream_closed.load()) {
+    LOG(INFO) << "Schwab closed the stream after market close; shutting down.";
   } else {
     LOG(INFO) << "Reached session shutdown deadline; shutting down.";
   }
