@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "data/analyzer.h"
+#include "data/analyzers/logical/logical_utils.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
@@ -25,18 +26,6 @@ void validate_taper_mode(gate_taper_mode mode) {
       std::format("Unknown gate taper_mode: {}.", static_cast<int>(mode)));
 }
 
-void validate_action(action act) {
-  switch (act) {
-    case action::NO_ACTION:
-    case action::HOLD:
-    case action::BUY:
-    case action::SELL:
-      return;
-  }
-  throw std::invalid_argument(
-      std::format("Unknown gate action: {}.", static_cast<int>(act)));
-}
-
 } // namespace
 
 gate_analyzer::gate_analyzer(
@@ -51,16 +40,12 @@ gate_analyzer::gate_analyzer(
   if (!_target) {
     throw std::invalid_argument("Target analyzer must not be null.");
   }
-  if (!std::isfinite(_options.block_threshold) ||
-      _options.block_threshold < 0.0 || _options.block_threshold > 1.0) {
-    throw std::invalid_argument(
-        "Gate block_threshold must be finite and in [0.0, 1.0].");
-  }
+  validate_confidence(_options.block_threshold, "Gate block_threshold");
   validate_taper_mode(_options.taper_mode);
   if (_options.gated_actions.empty()) {
     _options.gated_actions = {action::BUY, action::SELL};
   }
-  for (action act : _options.gated_actions) validate_action(act);
+  for (action act : _options.gated_actions) validate_action(act, "Gate");
 }
 
 decision

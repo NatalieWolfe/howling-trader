@@ -1,7 +1,6 @@
 #include "data/analyzers/logical/window.h"
 
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -12,6 +11,7 @@
 
 #include "containers/circular_buffer.h"
 #include "data/analyzer.h"
+#include "data/analyzers/logical/logical_utils.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
@@ -19,23 +19,6 @@ namespace howling::logical {
 namespace {
 
 constexpr int MAX_WINDOW_SIZE = 10'000;
-
-constexpr std::array<action, 3> ACTIVE_ACTIONS = {
-    action::HOLD, action::BUY, action::SELL};
-
-int active_action_index(action act) {
-  switch (act) {
-    case action::HOLD:
-      return 0;
-    case action::BUY:
-      return 1;
-    case action::SELL:
-      return 2;
-    case action::NO_ACTION:
-      return -1;
-  }
-  return -1;
-}
 
 bool is_valid_mode(window_mode mode_value) {
   switch (mode_value) {
@@ -48,10 +31,6 @@ bool is_valid_mode(window_mode mode_value) {
   return false;
 }
 
-bool is_valid_confidence(double confidence) {
-  return std::isfinite(confidence) && confidence >= 0.0 && confidence <= 1.0;
-}
-
 struct action_stats {
   std::array<std::size_t, 3> action_counts = {0, 0, 0};
   std::array<double, 3> confidence_sums = {0.0, 0.0, 0.0};
@@ -61,12 +40,12 @@ std::optional<action_stats>
 accumulate_decisions(const circular_buffer<decision>& buffer) {
   action_stats stats;
   for (const decision entry : buffer) {
-    const int action_index = active_action_index(entry.act);
-    if (action_index < 0) continue;
+    const std::optional<std::size_t> action_index =
+        active_action_index(entry.act);
+    if (!action_index.has_value()) continue;
     if (!is_valid_confidence(entry.confidence)) return std::nullopt;
-    ++stats.action_counts[static_cast<std::size_t>(action_index)];
-    stats.confidence_sums[static_cast<std::size_t>(action_index)] +=
-        entry.confidence;
+    ++stats.action_counts[*action_index];
+    stats.confidence_sums[*action_index] += entry.confidence;
   }
   return stats;
 }

@@ -7,24 +7,11 @@
 #include <utility>
 
 #include "data/analyzer.h"
+#include "data/analyzers/logical/logical_utils.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
 namespace howling::logical {
-namespace {
-
-bool is_valid_action(action act) {
-  switch (act) {
-    case action::NO_ACTION:
-    case action::HOLD:
-    case action::BUY:
-    case action::SELL:
-      return true;
-  }
-  return false;
-}
-
-} // namespace
 
 filter_analyzer::filter_analyzer(std::unique_ptr<analyzer> child, options opts)
     : _child(std::move(child)), _options(std::move(opts)) {
@@ -32,17 +19,11 @@ filter_analyzer::filter_analyzer(std::unique_ptr<analyzer> child, options opts)
     throw std::invalid_argument("Filter child analyzer must not be null.");
   }
   for (action allowed : _options.allow_actions) {
-    if (!is_valid_action(allowed)) {
-      throw std::invalid_argument(
-          "Filter allow_actions contains invalid enum.");
-    }
+    validate_action(allowed, "Filter allow_actions");
   }
   if (_options.minimum_confidence.has_value()) {
-    const double minimum = *_options.minimum_confidence;
-    if (!std::isfinite(minimum) || minimum < 0.0 || minimum > 1.0) {
-      throw std::invalid_argument(
-          "Filter minimum_confidence must be finite and in [0.0, 1.0].");
-    }
+    validate_confidence(
+        *_options.minimum_confidence, "Filter minimum_confidence");
   }
   if (_options.confidence_scale.has_value()) {
     const double scale = *_options.confidence_scale;
@@ -51,9 +32,7 @@ filter_analyzer::filter_analyzer(std::unique_ptr<analyzer> child, options opts)
           "Filter confidence_scale must be finite and positive.");
     }
   }
-  if (!is_valid_action(_options.fallback_action)) {
-    throw std::invalid_argument("Filter fallback_action is invalid.");
-  }
+  validate_action(_options.fallback_action, "Filter fallback_action");
 }
 
 decision

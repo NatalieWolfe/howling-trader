@@ -88,6 +88,7 @@ cc_library(
     srcs = ["consensus.cc"],
     hdrs = ["consensus.h"],
     deps = [
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -127,6 +128,7 @@ cc_library(
     srcs = ["filter.cc"],
     hdrs = ["filter.h"],
     deps = [
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -156,6 +158,7 @@ cc_library(
     srcs = ["gate.cc"],
     hdrs = ["gate.h"],
     deps = [
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -211,6 +214,17 @@ cc_library(
         "//data:analyzer",
         "//data:trade_cc_proto",
         "@protobuf",
+    ],
+)
+
+cc_test(
+    name = "logical_utils_test",
+    size = "small",
+    srcs = ["logical_utils_test.cc"],
+    deps = [
+        ":logical_utils",
+        "//data:analyzer",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -319,6 +333,7 @@ cc_library(
     srcs = ["weighted_vote.cc"],
     hdrs = ["weighted_vote.h"],
     deps = [
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -349,6 +364,7 @@ cc_library(
     srcs = ["window.cc"],
     hdrs = ["window.h"],
     deps = [
+        ":logical_utils",
         "//containers:circular_buffer",
         "//data:analyzer",
         "//data:stock_cc_proto",
