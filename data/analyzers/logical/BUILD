@@ -33,6 +33,36 @@ cc_test(
 )
 
 cc_library(
+    name = "conditional",
+    srcs = ["conditional.cc"],
+    hdrs = ["conditional.h"],
+    deps = [
+        ":condition",
+        "//data:analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "conditional_test",
+    size = "small",
+    srcs = ["conditional_test.cc"],
+    deps = [
+        ":condition",
+        ":conditional",
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:load_analyzer",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "consensus",
     srcs = ["consensus.cc"],
     hdrs = ["consensus.h"],
@@ -135,6 +165,8 @@ cc_library(
     hdrs = ["load_logical_analyzer.h"],
     visibility = ["//data:__pkg__"],
     deps = [
+        ":condition",
+        ":conditional",
         ":consensus",
         ":filter",
         ":gate",
