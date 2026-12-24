@@ -7,7 +7,7 @@
 #include <utility>
 
 #include "data/analyzer.h"
-#include "data/analyzers/logical/common.h"
+#include "data/analyzers/logical/logical_utils.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 

@@ -1,4 +1,4 @@
-#include "data/analyzers/logical/common.h"
+#include "data/analyzers/logical/logical_utils.h"
 
 #include <limits>
 #include <optional>
@@ -10,7 +10,7 @@
 namespace howling::logical {
 namespace {
 
-TEST(LogicalCommonTest, ValidatesActions) {
+TEST(LogicalUtilsTest, ValidatesActions) {
   EXPECT_TRUE(is_valid_action(action::NO_ACTION));
   EXPECT_TRUE(is_valid_action(action::HOLD));
   EXPECT_TRUE(is_valid_action(action::BUY));
@@ -25,7 +25,7 @@ TEST(LogicalCommonTest, ValidatesActions) {
       validate_action(static_cast<action>(-1), "Test"), std::invalid_argument);
 }
 
-TEST(LogicalCommonTest, IndexesActiveActionsConsistently) {
+TEST(LogicalUtilsTest, IndexesActiveActionsConsistently) {
   EXPECT_EQ(active_action_index(action::NO_ACTION), std::nullopt);
   EXPECT_EQ(active_action_index(static_cast<action>(42)), std::nullopt);
 
@@ -42,7 +42,7 @@ TEST(LogicalCommonTest, IndexesActiveActionsConsistently) {
   EXPECT_EQ(ACTIVE_ACTIONS[*sell_index], action::SELL);
 }
 
-TEST(LogicalCommonTest, ValidatesAndClampsConfidence) {
+TEST(LogicalUtilsTest, ValidatesAndClampsConfidence) {
   EXPECT_TRUE(is_valid_confidence(0.0));
   EXPECT_TRUE(is_valid_confidence(0.5));
   EXPECT_TRUE(is_valid_confidence(1.0));

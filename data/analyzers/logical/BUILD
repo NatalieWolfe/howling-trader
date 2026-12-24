@@ -1,31 +1,10 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
-    name = "common",
-    srcs = ["common.cc"],
-    hdrs = ["common.h"],
-    deps = [
-        "//data:analyzer",
-    ],
-)
-
-cc_test(
-    name = "common_test",
-    size = "small",
-    srcs = ["common_test.cc"],
-    deps = [
-        ":common",
-        "//data:analyzer",
-        "@googletest//:gtest_main",
-    ],
-)
-
-cc_library(
     name = "condition",
     srcs = ["condition.cc"],
     hdrs = ["condition.h"],
     deps = [
-        ":common",
         ":logical_utils",
         "//data:analyzer",
         "//data:analyzer_cc_proto",
@@ -109,7 +88,7 @@ cc_library(
     srcs = ["consensus.cc"],
     hdrs = ["consensus.h"],
     deps = [
-        ":common",
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -149,7 +128,7 @@ cc_library(
     srcs = ["filter.cc"],
     hdrs = ["filter.h"],
     deps = [
-        ":common",
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -179,7 +158,7 @@ cc_library(
     srcs = ["gate.cc"],
     hdrs = ["gate.h"],
     deps = [
-        ":common",
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -235,6 +214,17 @@ cc_library(
         "//data:analyzer",
         "//data:trade_cc_proto",
         "@protobuf",
+    ],
+)
+
+cc_test(
+    name = "logical_utils_test",
+    size = "small",
+    srcs = ["logical_utils_test.cc"],
+    deps = [
+        ":logical_utils",
+        "//data:analyzer",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -343,7 +333,7 @@ cc_library(
     srcs = ["weighted_vote.cc"],
     hdrs = ["weighted_vote.h"],
     deps = [
-        ":common",
+        ":logical_utils",
         "//data:analyzer",
         "//data:stock_cc_proto",
         "//trading:trading_state",
@@ -374,7 +364,7 @@ cc_library(
     srcs = ["window.cc"],
     hdrs = ["window.h"],
     deps = [
-        ":common",
+        ":logical_utils",
         "//containers:circular_buffer",
         "//data:analyzer",
         "//data:stock_cc_proto",
