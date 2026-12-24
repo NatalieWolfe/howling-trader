@@ -1,6 +1,38 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
+    name = "condition",
+    srcs = ["condition.cc"],
+    hdrs = ["condition.h"],
+    deps = [
+        ":logical_utils",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:stock_cc_proto",
+        "//trading:trading_state",
+    ],
+)
+
+cc_test(
+    name = "condition_test",
+    size = "small",
+    srcs = ["condition_test.cc"],
+    deps = [
+        ":condition",
+        ":fake_analyzer",
+        ":load_logical_analyzer",
+        "//data:aggregate",
+        "//data:analyzer",
+        "//data:analyzer_cc_proto",
+        "//data:candle_cc_proto",
+        "//data:stock_cc_proto",
+        "//data:trade_cc_proto",
+        "//trading:trading_state",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "consensus",
     srcs = ["consensus.cc"],
     hdrs = ["consensus.h"],
