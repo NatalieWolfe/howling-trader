@@ -121,7 +121,16 @@ struct stream_options {
       .deadline = std::chrono::steady_clock::duration::max(),
       .exponent = 2.0,
   };
+  // Optional predicate evaluated when the peer closes the WebSocket cleanly
+  // with a close frame. When set and returning true, start() exits cleanly
+  // instead of reconnecting.
+  std::function<bool()> should_exit_on_close = nullptr;
 };
+
+/**
+ * @brief Returns default Schwab stream options populated from CLI flags.
+ */
+[[nodiscard]] stream_options default_stream_options();
 
 /**
  * @brief Streams real-time chart and level-one equity updates from Schwab over
@@ -148,8 +157,9 @@ public:
 
   /**
    * @brief Connects to the Schwab streaming API and processes messages until
-   * stop() is called, automatically reconnecting and re-subscribing on errors
-   * or read timeouts.
+   * stop() is called or the peer closes cleanly when should_exit_on_close
+   * returns true, automatically reconnecting and re-subscribing on errors or
+   * read timeouts.
    */
   void start(std::function<void()> callback = nullptr);
 
@@ -192,14 +202,17 @@ private:
   bool _connect_with_backoff(
       const std::function<void()>& callback,
       bool& initial_callback_invoked,
-      int& reconnect_attempt);
+      int& reconnect_attempt,
+      bool& peer_closed);
   void _establish_connection(
       const std::function<void()>& callback,
       bool& initial_callback_invoked,
-      int& reconnect_attempt);
-  void _run_message_loop(int& reconnect_attempt);
+      int& reconnect_attempt,
+      bool& peer_closed);
+  void _run_message_loop(int& reconnect_attempt, bool& peer_closed);
   void _cleanup_connection();
   void _handle_stream_error(const std::exception& err);
+  [[nodiscard]] bool _is_terminal_close(const std::exception& err) const;
   [[nodiscard]] bool _is_stopping() const;
 
   stream_options _options;

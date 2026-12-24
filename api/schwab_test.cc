@@ -898,6 +898,184 @@ TEST(SchwabStreamTest, DeclinedUpgradeOnReconnectRecoversWithBackoff) {
   EXPECT_EQ(received_closes[1], 202.5);
 }
 
+TEST(SchwabStreamTest, CleanCloseExitsWithoutReconnectingWhenPredicateIsTrue) {
+  auto cert = net::testing::make_self_signed_cert();
+
+  std::atomic_int connection_count = 0;
+  std::vector<double> received_closes;
+
+  mock_schwab_server server{
+      cert, [&](int, mock_schwab_server&, server_ws& ws) {
+        ++connection_count;
+        Json::Value login = read_json_frame(ws);
+        write_json_frame(ws, make_response_envelope(login));
+        for (int i = 0; i < 2; ++i) {
+          Json::Value sub = read_json_frame(ws);
+          write_json_frame(ws, make_response_envelope(sub));
+        }
+
+        write_json_frame(ws, make_chart_message("AAPL", 101.5));
+        ws.close(beast::websocket::close_code::normal);
+      }};
+
+  scoped_streamer_session_provider session_guard{
+      [&]() { return make_test_session(server.port(), "token-1"); }};
+
+  stream_options options{
+      .websocket_options =
+          {.connect_timeout = 5s,
+           .read_timeout = 2s,
+           .write_timeout = 5s,
+           .ca_cert_pem = cert.cert_pem},
+      .reconnect_backoff =
+          {.initial_delay = 20ms,
+           .maximum_delay = 100ms,
+           .deadline = std::chrono::steady_clock::duration::max(),
+           .exponent = 2.0},
+      .should_exit_on_close = []() { return true; },
+  };
+
+  stream schwab_stream{std::move(options)};
+  schwab_stream.on_chart([&](stock::Symbol, Candle candle) {
+    received_closes.push_back(candle.close());
+  });
+
+  schwab_stream.start([&]() { schwab_stream.add_symbol(stock::AAPL); });
+  server.stop();
+
+  EXPECT_FALSE(schwab_stream.is_running());
+  EXPECT_EQ(connection_count.load(), 1);
+  ASSERT_EQ(received_closes.size(), 1u);
+  EXPECT_EQ(received_closes[0], 101.5);
+}
+
+TEST(SchwabStreamTest, CleanCloseReconnectsWhilePredicateReturnsFalse) {
+  auto cert = net::testing::make_self_signed_cert();
+
+  std::atomic_int connection_count = 0;
+  std::atomic_bool allow_exit = false;
+  std::vector<double> received_closes;
+
+  mock_schwab_server server{
+      cert, [&](int conn_index, mock_schwab_server&, server_ws& ws) {
+        ++connection_count;
+        Json::Value login = read_json_frame(ws);
+        write_json_frame(ws, make_response_envelope(login));
+        for (int i = 0; i < 2; ++i) {
+          Json::Value sub = read_json_frame(ws);
+          write_json_frame(ws, make_response_envelope(sub));
+        }
+
+        if (conn_index == 0) {
+          write_json_frame(ws, make_chart_message("AAPL", 101.5));
+          ws.close(beast::websocket::close_code::normal);
+        } else {
+          allow_exit.store(true);
+          write_json_frame(ws, make_chart_message("AAPL", 202.5));
+          ws.close(beast::websocket::close_code::normal);
+        }
+      }};
+
+  scoped_streamer_session_provider session_guard{
+      [&]() { return make_test_session(server.port(), "token-1"); }};
+
+  stream_options options{
+      .websocket_options =
+          {.connect_timeout = 5s,
+           .read_timeout = 2s,
+           .write_timeout = 5s,
+           .ca_cert_pem = cert.cert_pem},
+      .reconnect_backoff =
+          {.initial_delay = 20ms,
+           .maximum_delay = 100ms,
+           .deadline = std::chrono::steady_clock::duration::max(),
+           .exponent = 2.0},
+      .should_exit_on_close = [&]() { return allow_exit.load(); },
+  };
+
+  stream schwab_stream{std::move(options)};
+  schwab_stream.on_chart([&](stock::Symbol, Candle candle) {
+    received_closes.push_back(candle.close());
+  });
+
+  schwab_stream.start([&]() { schwab_stream.add_symbol(stock::AAPL); });
+  server.stop();
+
+  EXPECT_FALSE(schwab_stream.is_running());
+  EXPECT_EQ(connection_count.load(), 2);
+  ASSERT_EQ(received_closes.size(), 2u);
+  EXPECT_EQ(received_closes[0], 101.5);
+  EXPECT_EQ(received_closes[1], 202.5);
+}
+
+TEST(
+    SchwabStreamTest,
+    AbruptDropAndTimeoutStillReconnectWhenCleanClosePredicateIsTrue) {
+  auto cert = net::testing::make_self_signed_cert();
+
+  std::atomic_int connection_count = 0;
+  std::vector<double> received_closes;
+
+  mock_schwab_server server{
+      cert, [&](int conn_index, mock_schwab_server& srv, server_ws& ws) {
+        ++connection_count;
+        Json::Value login = read_json_frame(ws);
+        write_json_frame(ws, make_response_envelope(login));
+        for (int i = 0; i < 2; ++i) {
+          Json::Value sub = read_json_frame(ws);
+          write_json_frame(ws, make_response_envelope(sub));
+        }
+
+        if (conn_index == 0) {
+          write_json_frame(ws, make_chart_message("AAPL", 101.5));
+          // Drop TCP abruptly without sending a WebSocket close frame.
+          beast::error_code ec;
+          ws.next_layer().next_layer().shutdown(
+              asio::ip::tcp::socket::shutdown_send, ec);
+          ws.next_layer().next_layer().close(ec);
+        } else if (conn_index == 1) {
+          write_json_frame(ws, make_chart_message("AAPL", 202.5));
+          // Stay silent past read_timeout to trigger a timeout reconnect.
+          srv.wait_until_stopped_or(5s);
+        } else {
+          write_json_frame(ws, make_chart_message("AAPL", 303.5));
+          ws.close(beast::websocket::close_code::normal);
+        }
+      }};
+
+  scoped_streamer_session_provider session_guard{
+      [&]() { return make_test_session(server.port(), "token-1"); }};
+
+  stream_options options{
+      .websocket_options =
+          {.connect_timeout = 5s,
+           .read_timeout = 150ms,
+           .write_timeout = 5s,
+           .ca_cert_pem = cert.cert_pem},
+      .reconnect_backoff =
+          {.initial_delay = 20ms,
+           .maximum_delay = 100ms,
+           .deadline = std::chrono::steady_clock::duration::max(),
+           .exponent = 2.0},
+      .should_exit_on_close = []() { return true; },
+  };
+
+  stream schwab_stream{std::move(options)};
+  schwab_stream.on_chart([&](stock::Symbol, Candle candle) {
+    received_closes.push_back(candle.close());
+  });
+
+  schwab_stream.start([&]() { schwab_stream.add_symbol(stock::AAPL); });
+  server.stop();
+
+  EXPECT_FALSE(schwab_stream.is_running());
+  EXPECT_EQ(connection_count.load(), 3);
+  ASSERT_EQ(received_closes.size(), 3u);
+  EXPECT_EQ(received_closes[0], 101.5);
+  EXPECT_EQ(received_closes[1], 202.5);
+  EXPECT_EQ(received_closes[2], 303.5);
+}
+
 class fake_schwab_http_server {
 public:
   fake_schwab_http_server()

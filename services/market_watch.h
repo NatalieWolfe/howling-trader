@@ -25,11 +25,13 @@ namespace howling {
 class market_watch {
 public:
   explicit market_watch() : _candles{1000}, _market{1000}, _schwab{} {}
+  explicit market_watch(schwab::stream_options stream_options)
+      : _candles{1000}, _market{1000}, _schwab{std::move(stream_options)} {}
   ~market_watch();
 
   /**
    * @brief Prefetches historical candles if enabled and streams live updates
-   * until the watcher is destroyed.
+   * until the watcher is destroyed or the underlying Schwab stream stops.
    */
   void start(std::span<const stock::Symbol> symbols);
 
