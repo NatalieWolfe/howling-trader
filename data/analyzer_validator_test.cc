@@ -590,5 +590,248 @@ TEST(AnalyzerValidatorTest, ValidatesNegativeZeroLeafOptionsViaLoadAnalyzer) {
   EXPECT_NO_THROW((void)load_analyzer(negative_zero_market_hours));
 }
 
+TEST(AnalyzerValidatorTest, ValidatesScopeDagShadowingAndCycles) {
+  auto make_ref = [](const std::string& name) {
+    Analyzer ref;
+    ref.mutable_logical()->mutable_signal_reference()->set_name(name);
+    return ref;
+  };
+
+  // Valid DAG: b references a, body references b.
+  Analyzer valid_dag;
+  Analyzer::Logical::Scope* dag_scope =
+      valid_dag.mutable_logical()->mutable_scope();
+  (*dag_scope->mutable_signals())["a"].mutable_noop();
+  *(*dag_scope->mutable_signals())["b"]
+       .mutable_logical()
+       ->mutable_filter()
+       ->mutable_child() = make_ref("a");
+  *dag_scope->mutable_body() = make_ref("b");
+  EXPECT_NO_THROW(validate_analyzer(valid_dag));
+
+  // Unresolved root SignalReference.
+  EXPECT_THROW(validate_analyzer(make_ref("missing")), std::invalid_argument);
+
+  // Unresolved SignalReference inside Scope body.
+  Analyzer unbound_in_body;
+  Analyzer::Logical::Scope* unbound_scope =
+      unbound_in_body.mutable_logical()->mutable_scope();
+  (*unbound_scope->mutable_signals())["a"].mutable_noop();
+  *unbound_scope->mutable_body() = make_ref("b");
+  EXPECT_THROW(validate_analyzer(unbound_in_body), std::invalid_argument);
+
+  // Signal bindings do not leak to siblings outside Scope.
+  Analyzer leaked_binding;
+  Analyzer::Logical::Priority* priority =
+      leaked_binding.mutable_logical()->mutable_priority();
+  *priority->add_children() = valid_dag;
+  *priority->add_children() = make_ref("a");
+  EXPECT_THROW(validate_analyzer(leaked_binding), std::invalid_argument);
+
+  // Self-cycle a -> a is rejected.
+  Analyzer self_cycle;
+  Analyzer::Logical::Scope* self_scope =
+      self_cycle.mutable_logical()->mutable_scope();
+  *(*self_scope->mutable_signals())["a"]
+       .mutable_logical()
+       ->mutable_filter()
+       ->mutable_child() = make_ref("a");
+  *self_scope->mutable_body() = make_ref("a");
+  EXPECT_THROW(validate_analyzer(self_cycle), std::invalid_argument);
+
+  // Mutual cycle a -> b -> a is rejected.
+  Analyzer mutual_cycle;
+  Analyzer::Logical::Scope* mutual_scope =
+      mutual_cycle.mutable_logical()->mutable_scope();
+  (*mutual_scope->mutable_signals())["a"] = make_ref("b");
+  (*mutual_scope->mutable_signals())["b"] = make_ref("a");
+  *mutual_scope->mutable_body() = make_ref("a");
+  EXPECT_THROW(validate_analyzer(mutual_cycle), std::invalid_argument);
+
+  // Nested Scope shadowing: inner Scope shadows "a" and reads outer "b".
+  Analyzer nested_shadowing;
+  Analyzer::Logical::Scope* outer =
+      nested_shadowing.mutable_logical()->mutable_scope();
+  (*outer->mutable_signals())["a"].mutable_noop();
+  (*outer->mutable_signals())["b"].mutable_howling();
+  Analyzer::Logical::Scope* inner =
+      outer->mutable_body()->mutable_logical()->mutable_scope();
+  (*inner->mutable_signals())["a"].mutable_noop();
+  (*inner->mutable_signals())["c"] = make_ref("b");
+  Analyzer::Logical::Priority* inner_body =
+      inner->mutable_body()->mutable_logical()->mutable_priority();
+  *inner_body->add_children() = make_ref("a");
+  *inner_body->add_children() = make_ref("c");
+  EXPECT_NO_THROW(validate_analyzer(nested_shadowing));
+
+  // Inner Scope self-cycle "a": SignalReference("a") must be rejected even
+  // when outer Scope also defines "a".
+  Analyzer inner_self_cycle;
+  Analyzer::Logical::Scope* outer_for_cycle =
+      inner_self_cycle.mutable_logical()->mutable_scope();
+  (*outer_for_cycle->mutable_signals())["a"].mutable_noop();
+  Analyzer::Logical::Scope* inner_cycle =
+      outer_for_cycle->mutable_body()->mutable_logical()->mutable_scope();
+  (*inner_cycle->mutable_signals())["a"] = make_ref("a");
+  *inner_cycle->mutable_body() = make_ref("a");
+  EXPECT_THROW(validate_analyzer(inner_self_cycle), std::invalid_argument);
+
+  // Outer "b" uses an inner Scope that shadows "a" without referencing outer
+  // "a", so outer "b" does not depend on outer "a" and this is acyclic.
+  Analyzer shadowed_no_false_cycle;
+  Analyzer::Logical::Scope* outer_shadow =
+      shadowed_no_false_cycle.mutable_logical()->mutable_scope();
+  (*outer_shadow->mutable_signals())["a"] = make_ref("b");
+  Analyzer::Logical::Scope* inner_shadow =
+      (*outer_shadow->mutable_signals())["b"]
+          .mutable_logical()
+          ->mutable_scope();
+  (*inner_shadow->mutable_signals())["a"].mutable_noop();
+  *inner_shadow->mutable_body() = make_ref("a");
+  *outer_shadow->mutable_body() = make_ref("a");
+  EXPECT_NO_THROW(validate_analyzer(shadowed_no_false_cycle));
+
+  // SignalReference inside Condition::DecisionMatch.
+  Analyzer ref_in_condition;
+  Analyzer::Logical::Scope* cond_scope =
+      ref_in_condition.mutable_logical()->mutable_scope();
+  (*cond_scope->mutable_signals())["sig"].mutable_noop();
+  Analyzer::Logical::Conditional* conditional =
+      cond_scope->mutable_body()->mutable_logical()->mutable_conditional();
+  *conditional->mutable_condition()->mutable_decision()->mutable_source() =
+      make_ref("sig");
+  conditional->mutable_then_analyzer()->mutable_noop();
+  EXPECT_NO_THROW(validate_analyzer(ref_in_condition));
+
+  Analyzer unbound_in_condition = ref_in_condition;
+  unbound_in_condition.mutable_logical()
+      ->mutable_scope()
+      ->mutable_body()
+      ->mutable_logical()
+      ->mutable_conditional()
+      ->mutable_condition()
+      ->mutable_decision()
+      ->mutable_source()
+      ->mutable_logical()
+      ->mutable_signal_reference()
+      ->set_name("unbound");
+  EXPECT_THROW(validate_analyzer(unbound_in_condition), std::invalid_argument);
+}
+
+TEST(AnalyzerValidatorTest, MixedDepth64Vs65AndMixedNodes256Vs257) {
+  auto build_exact_mixed = [](int target_depth) {
+    Analyzer current;
+    current.mutable_noop();
+    // Top prefix reaches depth 7 at Gate, so Gate.target is at depth 8.
+    for (int depth = target_depth - 1; depth >= 8; --depth) {
+      Analyzer wrapper;
+      switch (depth % 4) {
+        case 0:
+          *wrapper.mutable_logical()->mutable_filter()->mutable_child() =
+              current;
+          break;
+        case 1: {
+          Analyzer::Logical::Window* window =
+              wrapper.mutable_logical()->mutable_window();
+          window->set_size(2);
+          *window->mutable_child() = current;
+          break;
+        }
+        case 2:
+          *wrapper.mutable_logical()->mutable_priority()->add_children() =
+              current;
+          break;
+        case 3: {
+          Analyzer::Logical::Conditional* conditional =
+              wrapper.mutable_logical()->mutable_conditional();
+          conditional->mutable_condition()->set_state(
+              Analyzer::Logical::Condition::MARKET_OPEN);
+          *conditional->mutable_then_analyzer() = current;
+          break;
+        }
+      }
+      current = wrapper;
+    }
+
+    Analyzer gate;
+    gate.mutable_logical()
+        ->mutable_gate()
+        ->mutable_gate()
+        ->mutable_logical()
+        ->mutable_signal_reference()
+        ->set_name("signal");
+    *gate.mutable_logical()->mutable_gate()->mutable_target() = current;
+
+    Analyzer root;
+    Analyzer::Logical::Scope* scope = root.mutable_logical()->mutable_scope();
+    (*scope->mutable_signals())["signal"].mutable_noop();
+    Analyzer::Logical::Conditional* conditional =
+        scope->mutable_body()->mutable_logical()->mutable_conditional();
+    conditional->mutable_then_analyzer()->mutable_noop();
+    Analyzer::Logical::Condition::DecisionMatch* decision_match =
+        conditional->mutable_condition()
+            ->mutable_all_of()
+            ->add_conditions()
+            ->mutable_any_of()
+            ->add_conditions()
+            ->mutable_not_()
+            ->mutable_decision();
+    *decision_match->mutable_source() = gate;
+    return root;
+  };
+
+  Analyzer depth64 = build_exact_mixed(64);
+  EXPECT_NO_THROW(validate_analyzer(depth64));
+  EXPECT_NO_THROW((void)load_analyzer(depth64));
+
+  Analyzer depth65 = build_exact_mixed(65);
+  EXPECT_THROW(validate_analyzer(depth65), std::invalid_argument);
+  EXPECT_THROW((void)load_analyzer(depth65), std::invalid_argument);
+
+  // Mixed node count = 256 (valid) vs 257 (rejected):
+  // 1: Scope, 2: signals["a"], 3: Conditional, 4: AllOf, 5: MARKET_OPEN,
+  // 6: Not, 7: DecisionMatch, 8: SignalReference("a"), 9: WeightedVote,
+  // 10..256: 247 WeightedVote entries (each analyzer = Noop).
+  Analyzer mixed256;
+  Analyzer::Logical::Scope* scope256 =
+      mixed256.mutable_logical()->mutable_scope();
+  (*scope256->mutable_signals())["a"].mutable_noop();
+  Analyzer::Logical::Conditional* conditional256 =
+      scope256->mutable_body()->mutable_logical()->mutable_conditional();
+  Analyzer::Logical::Condition::Group* all256 =
+      conditional256->mutable_condition()->mutable_all_of();
+  all256->add_conditions()->set_state(
+      Analyzer::Logical::Condition::MARKET_OPEN);
+  all256->add_conditions()
+      ->mutable_not_()
+      ->mutable_decision()
+      ->mutable_source()
+      ->mutable_logical()
+      ->mutable_signal_reference()
+      ->set_name("a");
+  Analyzer::Logical::WeightedVote* vote256 =
+      conditional256->mutable_then_analyzer()
+          ->mutable_logical()
+          ->mutable_weighted_vote();
+  for (int index = 0; index < 247; ++index) {
+    Analyzer::Logical::WeightedVote::Entry* entry = vote256->add_entries();
+    entry->mutable_analyzer()->mutable_noop();
+    entry->set_weight(1.0);
+  }
+  EXPECT_NO_THROW(validate_analyzer(mixed256));
+  EXPECT_NO_THROW((void)load_analyzer(mixed256));
+
+  Analyzer mixed257 = mixed256;
+  mixed257.mutable_logical()
+      ->mutable_scope()
+      ->mutable_body()
+      ->mutable_logical()
+      ->mutable_conditional()
+      ->mutable_else_analyzer()
+      ->mutable_noop();
+  EXPECT_THROW(validate_analyzer(mixed257), std::invalid_argument);
+  EXPECT_THROW((void)load_analyzer(mixed257), std::invalid_argument);
+}
+
 } // namespace
 } // namespace howling
