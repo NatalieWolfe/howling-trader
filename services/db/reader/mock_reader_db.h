@@ -29,6 +29,11 @@ public:
       read_trading_summary,
       (const summary_query& query),
       (override));
+  MOCK_METHOD(
+      market_hours_page,
+      read_market_hours,
+      (const market_hours_query& query),
+      (override));
   MOCK_METHOD(symbols_metadata, read_symbols_metadata, (), (override));
   MOCK_METHOD(std::vector<action_info>, read_actions_metadata, (), (override));
   MOCK_METHOD(schema_metadata, read_schema_metadata, (), (override));

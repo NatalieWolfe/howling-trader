@@ -1,6 +1,7 @@
 #include "services/reader_mcp/handlers/validation.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -33,6 +34,42 @@ parse_timestamp_or_throw(std::string_view value) {
   } catch (const std::logic_error& error) {
     throw mcp::tool_error(error.what());
   }
+}
+
+// Validates a strict YYYY-MM-DD calendar date string or throws mcp::tool_error.
+std::string
+validate_date_or_throw(std::string_view value, std::string_view field_name) {
+  auto is_digit = [](char ch) {
+    return std::isdigit(static_cast<unsigned char>(ch)) != 0;
+  };
+  const bool format_ok = value.size() == 10 && value[4] == '-' &&
+      value[7] == '-' && is_digit(value[0]) && is_digit(value[1]) &&
+      is_digit(value[2]) && is_digit(value[3]) && is_digit(value[5]) &&
+      is_digit(value[6]) && is_digit(value[8]) && is_digit(value[9]);
+  if (!format_ok) {
+    throw mcp::tool_error(
+        std::format(
+            "Invalid {}: \"{}\". Expected YYYY-MM-DD date.",
+            field_name,
+            value));
+  }
+  const int year_value = std::stoi(std::string(value.substr(0, 4)));
+  const unsigned month_value =
+      static_cast<unsigned>(std::stoi(std::string(value.substr(5, 2))));
+  const unsigned day_value =
+      static_cast<unsigned>(std::stoi(std::string(value.substr(8, 2))));
+  const std::chrono::year_month_day parsed_date{
+      std::chrono::year{year_value},
+      std::chrono::month{month_value},
+      std::chrono::day{day_value}};
+  if (!parsed_date.ok()) {
+    throw mcp::tool_error(
+        std::format(
+            "Invalid {}: \"{}\". Expected a valid calendar date.",
+            field_name,
+            value));
+  }
+  return std::string(value);
 }
 
 } // namespace
@@ -211,6 +248,27 @@ parse_time_range(const Json::Value& arguments) {
   return {start_time, end_time};
 }
 
+std::pair<std::optional<std::string>, std::optional<std::string>>
+parse_date_range(const Json::Value& arguments) {
+  std::optional<std::string> start_date;
+  std::optional<std::string> end_date;
+  if (const std::optional<std::string> start_text =
+          get_optional_string(arguments, "start_date");
+      start_text.has_value()) {
+    start_date = validate_date_or_throw(*start_text, "start_date");
+  }
+  if (const std::optional<std::string> end_text =
+          get_optional_string(arguments, "end_date");
+      end_text.has_value()) {
+    end_date = validate_date_or_throw(*end_text, "end_date");
+  }
+  if (start_date.has_value() && end_date.has_value() &&
+      *start_date > *end_date) {
+    throw mcp::tool_error("start_date must be less than or equal to end_date.");
+  }
+  return {std::move(start_date), std::move(end_date)};
+}
+
 Json::Value to_json_timestamp_or_null(
     std::optional<std::chrono::system_clock::time_point> timestamp) {
   if (!timestamp.has_value()) return Json::Value(Json::nullValue);
@@ -265,6 +323,22 @@ void add_time_range_schema(
   end_time["format"] = "date-time";
   end_time["description"] = std::move(end_description);
   properties["end_time"] = std::move(end_time);
+}
+
+void add_date_range_schema(Json::Value& properties) {
+  Json::Value start_date(Json::objectValue);
+  start_date["type"] = "string";
+  start_date["format"] = "date";
+  start_date["description"] =
+      "Inclusive start trading date in YYYY-MM-DD format (America/New_York).";
+  properties["start_date"] = std::move(start_date);
+
+  Json::Value end_date(Json::objectValue);
+  end_date["type"] = "string";
+  end_date["format"] = "date";
+  end_date["description"] =
+      "Inclusive end trading date in YYYY-MM-DD format (America/New_York).";
+  properties["end_date"] = std::move(end_date);
 }
 
 void add_pagination_schema(Json::Value& properties) {

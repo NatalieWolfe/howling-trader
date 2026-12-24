@@ -121,6 +121,13 @@ get_pagination(const Json::Value& arguments);
 parse_time_range(const Json::Value& arguments);
 
 /**
+ * @brief Parses optional `start_date` and `end_date` fields in strict
+ * `YYYY-MM-DD` calendar date format and validates `start_date <= end_date`.
+ */
+[[nodiscard]] std::pair<std::optional<std::string>, std::optional<std::string>>
+parse_date_range(const Json::Value& arguments);
+
+/**
  * @brief Converts an optional timestamp to a UTC JSON string or JSON null.
  */
 [[nodiscard]] Json::Value to_json_timestamp_or_null(
@@ -156,6 +163,12 @@ void add_time_range_schema(
     Json::Value& properties,
     std::string_view start_time_suffix = "",
     std::string_view end_time_suffix = "");
+
+/**
+ * @brief Adds `start_date` and `end_date` ISO-8601 date property definitions
+ * to a JSON Schema properties map.
+ */
+void add_date_range_schema(Json::Value& properties);
 
 /**
  * @brief Adds `limit`, `offset`, and `order` pagination property definitions

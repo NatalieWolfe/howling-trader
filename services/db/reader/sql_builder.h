@@ -149,6 +149,15 @@ void validate_pagination(int32_t limit, int32_t offset);
 [[nodiscard]] built_query build_trading_summary_sql(const summary_query& query);
 
 /**
+ * @brief Builds parameterized SQL and bound parameters for reading equity
+ * market session hours.
+ *
+ * @throws std::invalid_argument - When pagination is invalid.
+ */
+[[nodiscard]] built_query
+build_market_hours_sql(const market_hours_query& query);
+
+/**
  * @brief Returns SQL for per-symbol timestamp bounds and exact trade counts
  * using LATERAL index lookups.
  */

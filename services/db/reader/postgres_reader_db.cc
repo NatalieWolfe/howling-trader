@@ -187,6 +187,30 @@ postgres_reader_db::read_trading_summary(const summary_query& query) {
   return rows;
 }
 
+market_hours_page
+postgres_reader_db::read_market_hours(const market_hours_query& query) {
+  reader_internal::built_query built =
+      reader_internal::build_market_hours_sql(query);
+  pg::query pg_query{
+      *_implementation->conn, built.sql, std::move(built.params)};
+
+  market_hours_page page;
+  while (pg_query.step()) {
+    market_hours_row row;
+    pg_query.read_all(
+        row.market_date,
+        row.market_opened_at,
+        row.market_closed_at,
+        row.pre_market_opened_at,
+        row.after_hours_closed_at,
+        row.updated_at);
+    page.rows.push_back(std::move(row));
+  }
+
+  finalize_page(page, query.limit);
+  return page;
+}
+
 symbols_metadata postgres_reader_db::read_symbols_metadata() {
   symbols_metadata metadata;
 

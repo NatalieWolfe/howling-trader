@@ -321,6 +321,39 @@ built_query build_trading_summary_sql(const summary_query& query) {
   return builder.finish();
 }
 
+built_query build_market_hours_sql(const market_hours_query& query) {
+  query_builder builder{R"sql(
+    SELECT
+      market_date,
+      market_opened_at,
+      market_closed_at,
+      pre_market_opened_at,
+      after_hours_closed_at,
+      updated_at
+    FROM market_hours
+    WHERE TRUE)sql"};
+  if (query.start_date && query.end_date) {
+    builder.bind(*query.start_date);
+    const int start_param = builder.param_count();
+    builder.bind(*query.end_date);
+    const int end_param = builder.param_count();
+    builder.append(
+        std::format(
+            " AND market_date BETWEEN ${} AND ${}", start_param, end_param));
+  } else if (query.start_date) {
+    builder.bind(*query.start_date);
+    builder.append(
+        std::format(" AND market_date >= ${}", builder.param_count()));
+  } else if (query.end_date) {
+    builder.bind(*query.end_date);
+    builder.append(
+        std::format(" AND market_date <= ${}", builder.param_count()));
+  }
+  builder.append_order_by("market_date", query.order)
+      .append_pagination(query.limit, query.offset);
+  return builder.finish();
+}
+
 std::string_view symbols_coverage_sql() {
   return R"sql(
     SELECT
@@ -403,6 +436,7 @@ std::string_view schema_columns_sql() {
       AND table_name IN (
         'candles',
         'market',
+        'market_hours',
         'trades',
         'v_trades',
         'enum_symbols',

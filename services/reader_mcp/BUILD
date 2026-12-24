@@ -36,6 +36,7 @@ cc_library(
         "//services/reader_mcp/handlers:actions_resource_handler",
         "//services/reader_mcp/handlers:get_candles_handler",
         "//services/reader_mcp/handlers:get_market_data_handler",
+        "//services/reader_mcp/handlers:get_market_hours_handler",
         "//services/reader_mcp/handlers:get_trades_handler",
         "//services/reader_mcp/handlers:get_trading_summary_handler",
         "//services/reader_mcp/handlers:schema_resource_handler",
