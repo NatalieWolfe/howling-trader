@@ -16,6 +16,7 @@
 #include "data/analyzers/logical/gate.h"
 #include "data/analyzers/logical/logical_utils.h"
 #include "data/analyzers/logical/priority.h"
+#include "data/analyzers/logical/signal_reference.h"
 #include "data/analyzers/logical/weighted_vote.h"
 #include "data/analyzers/logical/window.h"
 #include "data/trade.pb.h"
@@ -74,8 +75,8 @@ std::unique_ptr<analyzer> load_logical_analyzer(
     case Analyzer::Logical::kScope:
       throw std::logic_error("Logical Scope analyzer is not yet implemented.");
     case Analyzer::Logical::kSignalReference:
-      throw std::logic_error(
-          "Logical SignalReference analyzer is not yet implemented.");
+      return std::make_unique<signal_reference_analyzer>(
+          config.signal_reference().name());
     case Analyzer::Logical::kPriority: {
       const Analyzer::Logical::Priority& priority_config = config.priority();
       std::vector<std::unique_ptr<analyzer>> children;
