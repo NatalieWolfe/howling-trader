@@ -2,32 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <stdexcept>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "data/analyzer.h"
+#include "data/analyzers/logical/common.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
 namespace howling::logical {
-namespace {
-
-void validate_threshold(double threshold, std::string_view name) {
-  if (!std::isfinite(threshold) || threshold < 0.0 || threshold > 1.0) {
-    throw std::invalid_argument(
-        std::format("{} must be finite and in [0.0, 1.0].", name));
-  }
-}
-
-double clamp_confidence(double confidence) {
-  if (!std::isfinite(confidence)) return 0.0;
-  return std::clamp(confidence, 0.0, 1.0);
-}
-
-} // namespace
 
 weighted_vote_analyzer::weighted_vote_analyzer(
     std::vector<weighted_vote_entry> entries, options opts)
@@ -36,8 +20,8 @@ weighted_vote_analyzer::weighted_vote_analyzer(
     throw std::invalid_argument(
         "WeightedVote requires at least one child entry.");
   }
-  validate_threshold(_options.buy_threshold, "WeightedVote buy_threshold");
-  validate_threshold(_options.sell_threshold, "WeightedVote sell_threshold");
+  validate_confidence(_options.buy_threshold, "WeightedVote buy_threshold");
+  validate_confidence(_options.sell_threshold, "WeightedVote sell_threshold");
 
   for (const weighted_vote_entry& entry : _entries) {
     if (!entry.child) {

@@ -13,32 +13,13 @@
 
 #include "data/analyzer.h"
 #include "data/analyzer.pb.h"
+#include "data/analyzers/logical/common.h"
 #include "data/analyzers/logical/logical_utils.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
 namespace howling::logical {
 namespace {
-
-void validate_action(action act) {
-  switch (act) {
-    case action::NO_ACTION:
-    case action::HOLD:
-    case action::BUY:
-    case action::SELL:
-      return;
-  }
-  throw std::invalid_argument(
-      std::format(
-          "DecisionMatch action is invalid: {}.", static_cast<int>(act)));
-}
-
-void validate_confidence_bound(double value, std::string_view field_name) {
-  if (!std::isfinite(value) || value < 0.0 || value > 1.0) {
-    throw std::invalid_argument(
-        std::format("{} must be finite and in [0.0, 1.0].", field_name));
-  }
-}
 
 void validate_condition_list(
     const std::vector<std::unique_ptr<condition>>& conditions,
@@ -85,13 +66,15 @@ decision_match_condition::decision_match_condition(
     throw std::invalid_argument(
         "DecisionMatch condition requires a non-null source analyzer.");
   }
-  for (action allowed : _options.actions) validate_action(allowed);
+  for (action allowed : _options.actions) {
+    validate_action(allowed, "DecisionMatch");
+  }
   if (_options.minimum_confidence.has_value()) {
-    validate_confidence_bound(
+    validate_confidence(
         *_options.minimum_confidence, "DecisionMatch minimum_confidence");
   }
   if (_options.maximum_confidence.has_value()) {
-    validate_confidence_bound(
+    validate_confidence(
         *_options.maximum_confidence, "DecisionMatch maximum_confidence");
   }
   if (_options.minimum_confidence.has_value() &&

@@ -7,11 +7,13 @@
 #include <format>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "data/analyzer.h"
+#include "data/analyzers/logical/common.h"
 #include "data/stock.pb.h"
 #include "trading/trading_state.h"
 
@@ -34,21 +36,6 @@ struct vote_tally {
   }
 };
 
-std::size_t tally_index(action act) {
-  switch (act) {
-    case action::HOLD:
-      return 0;
-    case action::BUY:
-      return 1;
-    case action::SELL:
-      return 2;
-    case action::NO_ACTION:
-      break;
-  }
-  throw std::invalid_argument(
-      std::format("Invalid consensus action: {}.", static_cast<int>(act)));
-}
-
 double
 aggregate_confidence(const vote_tally& winner, aggregation_method aggregation) {
   double raw_confidence = 0.0;
@@ -64,8 +51,7 @@ aggregate_confidence(const vote_tally& winner, aggregation_method aggregation) {
       raw_confidence = winner.max_confidence;
       break;
   }
-  return std::isfinite(raw_confidence) ? std::clamp(raw_confidence, 0.0, 1.0)
-                                       : 0.0;
+  return clamp_confidence(raw_confidence);
 }
 
 } // namespace
@@ -121,7 +107,15 @@ consensus_analyzer::analyze(stock::Symbol symbol, const trading_state& data) {
       hold_veto = true;
       continue;
     }
-    tallies[tally_index(child_decision.act)].record(child_decision.confidence);
+    const std::optional<std::size_t> action_index =
+        active_action_index(child_decision.act);
+    if (!action_index.has_value()) {
+      throw std::invalid_argument(
+          std::format(
+              "Invalid consensus action: {}.",
+              static_cast<int>(child_decision.act)));
+    }
+    tallies[*action_index].record(child_decision.confidence);
   }
 
   if (hold_veto) return NO_ACTION;
