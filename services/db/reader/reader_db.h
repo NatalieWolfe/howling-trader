@@ -77,6 +77,10 @@ struct market_query {
   sort_order order = sort_order::DESCENDING;
   int32_t limit = DEFAULT_QUERY_LIMIT;
   int32_t offset = 0;
+  // When true, carries forward the latest non-zero bid, bid_lots, ask,
+  // ask_lots, last, and last_lots values across delta-encoded market rows
+  // (seeding from prior ticks before the returned window).
+  bool carry_forward = false;
 };
 
 /**

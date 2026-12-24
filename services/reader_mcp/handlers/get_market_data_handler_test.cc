@@ -121,5 +121,34 @@ TEST_F(GetMarketDataHandlerTest, HappyPathAndValidation) {
   EXPECT_THROW((void)handler.call(extra_arguments), mcp::tool_error);
 }
 
+TEST_F(GetMarketDataHandlerTest, SupportsCarryForwardOptionAndValidation) {
+  get_market_data_handler handler(_pool);
+  const Json::Value schema = handler.input_schema();
+  EXPECT_EQ(
+      schema["properties"]["carry_forward"]["type"].asString(), "boolean");
+  EXPECT_FALSE(schema["properties"]["carry_forward"]["default"].asBool());
+
+  market_page page;
+  EXPECT_CALL(
+      *_mock_db,
+      read_market_data(AllOf(
+          Field(&market_query::symbol, Eq(stock::NVDA)),
+          Field(&market_query::carry_forward, Eq(true)))))
+      .WillOnce(Return(page));
+
+  Json::Value arguments(Json::objectValue);
+  arguments["symbol"] = "NVDA";
+  arguments["carry_forward"] = true;
+  const mcp::tool_result result = handler.call(arguments);
+  EXPECT_TRUE(result.is_ok);
+  const Json::Value body = to_json(result.text);
+  EXPECT_TRUE(body["carry_forward"].asBool());
+
+  Json::Value invalid(Json::objectValue);
+  invalid["symbol"] = "NVDA";
+  invalid["carry_forward"] = "yes";
+  EXPECT_THROW((void)handler.call(invalid), mcp::tool_error);
+}
+
 } // namespace
 } // namespace howling::reader_mcp

@@ -508,5 +508,29 @@ TEST(ReaderSqlBuilderTest, SchemaMetadataQueryAllowlistsTablesAndExcludesAuth) {
   EXPECT_THAT(schema_sql, Not(HasSubstr("auth_tokens")));
 }
 
+TEST(ReaderSqlBuilderTest, BuildsCarryForwardMarketDataSql) {
+  market_query raw_query{.symbol = stock::NVDA, .limit = 10};
+  reader_internal::built_query raw_built =
+      reader_internal::build_market_data_sql(raw_query);
+  EXPECT_THAT(raw_built.sql, Not(HasSubstr("FIRST_VALUE")));
+
+  market_query cf_query{
+      .symbol = stock::NVDA,
+      .start_time = BASE_TIME,
+      .end_time = BASE_TIME + seconds{60},
+      .order = sort_order::ASCENDING,
+      .limit = 10,
+      .offset = 0,
+      .carry_forward = true};
+  reader_internal::built_query cf_built =
+      reader_internal::build_market_data_sql(cf_query);
+  EXPECT_THAT(cf_built.sql, HasSubstr("WITH page AS"));
+  EXPECT_THAT(cf_built.sql, HasSubstr("seed AS"));
+  EXPECT_THAT(cf_built.sql, HasSubstr("FIRST_VALUE(g.bid)"));
+  EXPECT_THAT(cf_built.sql, HasSubstr("FIRST_VALUE(g.ask)"));
+  EXPECT_THAT(cf_built.sql, HasSubstr("ORDER BY g.emitted_at ASC"));
+  ASSERT_EQ(cf_built.params.count(), 5);
+}
+
 } // namespace
 } // namespace howling
