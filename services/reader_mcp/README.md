@@ -29,7 +29,7 @@ timestamps ending in `Z`. Paginated tools default to `limit=100` (max `1000`),
 | `get_candles` | Raw or time-bucketed OHLCV candles for a symbol. | `symbol` (required), `start_time`, `end_time`, `limit`, `offset`, `order` (`asc`/`desc`), `bucket_seconds` (`1..31622400`) |
 | `get_market_data` | Level-1 market quotes (bid/ask/last) for a symbol. | `symbol` (required), `start_time`, `end_time`, `limit`, `offset`, `order` |
 | `get_trades` | Executed trade records. | `symbol`, `action` (`BUY`/`SELL`/`HOLD`), `dry_run` (bool), `start_time`, `end_time`, `limit`, `offset`, `order` |
-| `get_trading_summary` | Per-symbol trade and candle aggregates (including zero-trade symbols with candles, plus separate `buy_notional` and `sell_notional`). Defaults to the last 24 hours UTC when both `start_time` and `end_time` are omitted. | `symbol`, `dry_run` (bool), `start_time`, `end_time` |
+| `get_trading_summary` | Per-symbol trade and candle aggregates (including zero-trade symbols with candles, separate `buy_notional`/`sell_notional`, and RTH open/close plus `rth_missing_minutes` gap counts when `market_hours` overlaps the window). Defaults to the last 24 hours UTC when both `start_time` and `end_time` are omitted. | `symbol`, `dry_run` (bool), `start_time`, `end_time` |
 
 ## Resources
 

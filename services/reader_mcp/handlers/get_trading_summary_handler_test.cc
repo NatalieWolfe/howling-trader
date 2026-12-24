@@ -100,7 +100,11 @@ TEST_F(
           .close = 125.0,
           .high = 126.0,
           .low = 118.5,
-          .total_volume = 1000000});
+          .total_volume = 1000000,
+          .rth_candle_count = 385,
+          .rth_missing_minutes = 5,
+          .rth_open = 120.0,
+          .rth_close = 124.5});
   // Include a symbol with candles and zero trades to verify null trade fields.
   rows.push_back(
       trading_summary_row{
@@ -133,12 +137,20 @@ TEST_F(
   EXPECT_EQ(json["summaries"][0]["symbol"].asString(), "NVDA");
   EXPECT_DOUBLE_EQ(json["summaries"][0]["buy_notional"].asDouble(), 1200.0);
   EXPECT_DOUBLE_EQ(json["summaries"][0]["sell_notional"].asDouble(), 1250.0);
+  EXPECT_EQ(json["summaries"][0]["rth_candle_count"].asInt64(), 385);
+  EXPECT_EQ(json["summaries"][0]["rth_missing_minutes"].asInt64(), 5);
+  EXPECT_DOUBLE_EQ(json["summaries"][0]["rth_open"].asDouble(), 120.0);
+  EXPECT_DOUBLE_EQ(json["summaries"][0]["rth_close"].asDouble(), 124.5);
 
   EXPECT_EQ(json["summaries"][1]["symbol"].asString(), "MU");
   EXPECT_EQ(json["summaries"][1]["total_trades"].asInt64(), 0);
   EXPECT_TRUE(json["summaries"][1]["avg_confidence"].isNull());
   EXPECT_TRUE(json["summaries"][1]["first_trade_at"].isNull());
   EXPECT_EQ(json["summaries"][1]["candle_count"].asInt64(), 390);
+  EXPECT_TRUE(json["summaries"][1]["rth_candle_count"].isNull());
+  EXPECT_TRUE(json["summaries"][1]["rth_missing_minutes"].isNull());
+  EXPECT_TRUE(json["summaries"][1]["rth_open"].isNull());
+  EXPECT_TRUE(json["summaries"][1]["rth_close"].isNull());
 }
 
 TEST_F(GetTradingSummaryHandlerTest, SingleBoundsFiltersAndInvalidInputs) {

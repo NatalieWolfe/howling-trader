@@ -132,6 +132,11 @@ parse_time_range(const Json::Value& arguments);
 [[nodiscard]] Json::Value to_json_double_or_null(std::optional<double> value);
 
 /**
+ * @brief Converts an optional int64 to a JSON integer or JSON null.
+ */
+[[nodiscard]] Json::Value to_json_int64_or_null(std::optional<int64_t> value);
+
+/**
  * @brief Adds a `symbol` property definition to a JSON Schema properties map.
  */
 void add_symbol_schema(Json::Value& properties, std::string_view description);

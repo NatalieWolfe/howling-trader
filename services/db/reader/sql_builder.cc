@@ -195,12 +195,16 @@ built_query build_trading_summary_sql(const summary_query& query) {
   std::string trade_where = "WHERE TRUE";
   std::string candle_where = "WHERE TRUE";
   std::string candle_time_filter;
+  std::string rth_symbol_filter;
+  std::string rth_start_expr = "market_opened_at";
+  std::string rth_end_expr = "market_closed_at";
 
   if (query.symbol) {
     builder.bind(static_cast<int32_t>(*query.symbol));
     const int symbol_param = builder.param_count();
     trade_where += std::format(" AND symbol = ${}", symbol_param);
     candle_where += std::format(" AND symbol = ${}", symbol_param);
+    rth_symbol_filter = std::format(" AND c.symbol = ${}", symbol_param);
   }
   if (query.dry_run) {
     builder.bind(*query.dry_run);
@@ -217,18 +221,24 @@ built_query build_trading_summary_sql(const summary_query& query) {
         " AND opened_at BETWEEN ${} AND ${}", start_param, end_param);
     candle_where += candle_between;
     candle_time_filter += candle_between;
+    rth_start_expr =
+        std::format("GREATEST(market_opened_at, ${})", start_param);
+    rth_end_expr = std::format("LEAST(market_closed_at, ${})", end_param);
   } else if (query.start_time) {
     builder.bind(*query.start_time);
     const int start_param = builder.param_count();
     trade_where += std::format(" AND executed_at >= ${}", start_param);
     candle_where += std::format(" AND opened_at >= ${}", start_param);
     candle_time_filter += std::format(" AND opened_at >= ${}", start_param);
+    rth_start_expr =
+        std::format("GREATEST(market_opened_at, ${})", start_param);
   } else if (query.end_time) {
     builder.bind(*query.end_time);
     const int end_param = builder.param_count();
     trade_where += std::format(" AND executed_at <= ${}", end_param);
     candle_where += std::format(" AND opened_at <= ${}", end_param);
     candle_time_filter += std::format(" AND opened_at <= ${}", end_param);
+    rth_end_expr = std::format("LEAST(market_closed_at, ${})", end_param);
   }
 
   builder.append(
@@ -270,6 +280,40 @@ built_query build_trading_summary_sql(const summary_query& query) {
           FROM candles
           {1}
           GROUP BY symbol
+        ),
+        rth_windows AS (
+          SELECT effective_start, effective_end
+          FROM (
+            SELECT
+              {6} AS effective_start,
+              {7} AS effective_end
+            FROM market_hours
+            WHERE market_opened_at IS NOT NULL
+              AND market_closed_at IS NOT NULL
+          ) clipped
+          WHERE effective_end > effective_start
+        ),
+        rth_expected AS (
+          SELECT
+            SUM(
+              FLOOR(
+                EXTRACT(EPOCH FROM (effective_end - effective_start)) / 60.0
+              )
+            )::BIGINT AS expected_minutes
+          FROM rth_windows
+        ),
+        rth_candle_summary AS (
+          SELECT
+            c.symbol,
+            COUNT(*)::BIGINT AS rth_candle_count
+          FROM candles c
+          WHERE EXISTS (
+            SELECT 1 FROM rth_windows w
+            WHERE c.opened_at >= w.effective_start
+              AND c.opened_at < w.effective_end
+          )
+          {8}
+          GROUP BY c.symbol
         )
         SELECT
           COALESCE(trade_summary.symbol, candle_summary.symbol) AS symbol_id,
@@ -293,10 +337,28 @@ built_query build_trading_summary_sql(const summary_query& query) {
           last_candle.close,
           candle_summary.high,
           candle_summary.low,
-          COALESCE(candle_summary.total_volume, 0)::BIGINT AS total_volume
+          COALESCE(candle_summary.total_volume, 0)::BIGINT AS total_volume,
+          CASE
+            WHEN rth_expected.expected_minutes IS NOT NULL
+            THEN COALESCE(rth_candle_summary.rth_candle_count, 0)::BIGINT
+          END AS rth_candle_count,
+          CASE
+            WHEN rth_expected.expected_minutes IS NOT NULL
+            THEN GREATEST(
+              rth_expected.expected_minutes -
+                COALESCE(rth_candle_summary.rth_candle_count, 0),
+              0
+            )::BIGINT
+          END AS rth_missing_minutes,
+          rth_first_candle.open AS rth_open,
+          rth_last_candle.close AS rth_close
         FROM trade_summary
         FULL OUTER JOIN candle_summary
           ON trade_summary.symbol = candle_summary.symbol
+        CROSS JOIN rth_expected
+        LEFT JOIN rth_candle_summary
+          ON rth_candle_summary.symbol =
+            COALESCE(trade_summary.symbol, candle_summary.symbol)
         LEFT JOIN LATERAL (
           SELECT open::DOUBLE PRECISION AS open
           FROM candles
@@ -311,13 +373,42 @@ built_query build_trading_summary_sql(const summary_query& query) {
           ORDER BY opened_at DESC
           LIMIT 1
         ) last_candle ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT c.open::DOUBLE PRECISION AS open
+          FROM candles c
+          WHERE c.symbol =
+              COALESCE(trade_summary.symbol, candle_summary.symbol)
+            AND EXISTS (
+              SELECT 1 FROM rth_windows w
+              WHERE c.opened_at >= w.effective_start
+                AND c.opened_at < w.effective_end
+            )
+          ORDER BY c.opened_at ASC
+          LIMIT 1
+        ) rth_first_candle ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT c.close::DOUBLE PRECISION AS close
+          FROM candles c
+          WHERE c.symbol =
+              COALESCE(trade_summary.symbol, candle_summary.symbol)
+            AND EXISTS (
+              SELECT 1 FROM rth_windows w
+              WHERE c.opened_at >= w.effective_start
+                AND c.opened_at < w.effective_end
+            )
+          ORDER BY c.opened_at DESC
+          LIMIT 1
+        ) rth_last_candle ON TRUE
         ORDER BY symbol_id ASC)sql",
           trade_where,
           candle_where,
           candle_time_filter,
           BUY_ACTION_ID,
           SELL_ACTION_ID,
-          HOLD_ACTION_ID));
+          HOLD_ACTION_ID,
+          rth_start_expr,
+          rth_end_expr,
+          rth_symbol_filter));
   return builder.finish();
 }
 
