@@ -222,6 +222,11 @@ Json::Value to_json_double_or_null(std::optional<double> value) {
   return Json::Value(*value);
 }
 
+Json::Value to_json_int64_or_null(std::optional<int64_t> value) {
+  if (!value.has_value()) return Json::Value(Json::nullValue);
+  return Json::Value(Json::Int64{*value});
+}
+
 void add_symbol_schema(Json::Value& properties, std::string_view description) {
   Json::Value symbol(Json::objectValue);
   symbol["type"] = "string";

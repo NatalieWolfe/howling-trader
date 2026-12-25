@@ -418,6 +418,11 @@ TEST(ReaderSqlBuilderTest, BuildsTradingSummaryWithOuterJoinLateralAndCasts) {
   EXPECT_THAT(built.sql, Not(HasSubstr("ARRAY_AGG")));
   EXPECT_THAT(built.sql, HasSubstr("buy_notional"));
   EXPECT_THAT(built.sql, HasSubstr("sell_notional"));
+  EXPECT_THAT(built.sql, HasSubstr("rth_windows"));
+  EXPECT_THAT(built.sql, HasSubstr("rth_candle_count"));
+  EXPECT_THAT(built.sql, HasSubstr("rth_missing_minutes"));
+  EXPECT_THAT(built.sql, HasSubstr("rth_open"));
+  EXPECT_THAT(built.sql, HasSubstr("rth_close"));
   EXPECT_THAT(built.sql, HasSubstr("::DOUBLE PRECISION"));
   EXPECT_THAT(built.sql, HasSubstr("::BIGINT"));
   EXPECT_THAT(built.sql, HasSubstr("AND symbol = $1"));

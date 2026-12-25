@@ -143,6 +143,8 @@ TEST(ValidationTest, ParseTimeRangeAndJsonNullableHelpers) {
       "2026-03-15T14:00:00Z");
   EXPECT_TRUE(to_json_double_or_null(std::nullopt).isNull());
   EXPECT_DOUBLE_EQ(to_json_double_or_null(42.5).asDouble(), 42.5);
+  EXPECT_TRUE(to_json_int64_or_null(std::nullopt).isNull());
+  EXPECT_EQ(to_json_int64_or_null(42).asInt64(), 42);
 }
 
 TEST(ValidationTest, SchemaHelpersBuildStrictMetadata) {

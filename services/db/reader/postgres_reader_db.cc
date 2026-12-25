@@ -180,7 +180,11 @@ postgres_reader_db::read_trading_summary(const summary_query& query) {
         row.close,
         row.high,
         row.low,
-        row.total_volume);
+        row.total_volume,
+        row.rth_candle_count,
+        row.rth_missing_minutes,
+        row.rth_open,
+        row.rth_close);
     row.symbol = static_cast<stock::Symbol>(symbol_id);
     rows.push_back(std::move(row));
   }

@@ -30,8 +30,10 @@ std::string_view get_trading_summary_handler::name() const {
 }
 
 std::string_view get_trading_summary_handler::description() const {
-  return "Return per-symbol trade and candle aggregates (defaults to the last "
-         "24 hours UTC when both start_time and end_time are omitted).";
+  return "Return per-symbol trade and candle aggregates, including "
+         "regular-trading-hours (RTH) open/close and missing-minute gap counts "
+         "when market_hours rows overlap the window (defaults to the last 24 "
+         "hours UTC when both start_time and end_time are omitted).";
 }
 
 Json::Value get_trading_summary_handler::input_schema() const {
@@ -97,6 +99,11 @@ get_trading_summary_handler::call(const Json::Value& arguments) {
     item["high"] = to_json_double_or_null(row.high);
     item["low"] = to_json_double_or_null(row.low);
     item["total_volume"] = Json::Int64{row.total_volume};
+    item["rth_candle_count"] = to_json_int64_or_null(row.rth_candle_count);
+    item["rth_missing_minutes"] =
+        to_json_int64_or_null(row.rth_missing_minutes);
+    item["rth_open"] = to_json_double_or_null(row.rth_open);
+    item["rth_close"] = to_json_double_or_null(row.rth_close);
     summaries.append(std::move(item));
   }
 

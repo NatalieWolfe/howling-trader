@@ -177,6 +177,13 @@ struct trading_summary_row {
   std::optional<double> high;
   std::optional<double> low;
   int64_t total_volume = 0;
+
+  // Regular-trading-hours (RTH) metrics derived from overlapping open rows in
+  // market_hours. Unset when no open market_hours session overlaps the window.
+  std::optional<int64_t> rth_candle_count;
+  std::optional<int64_t> rth_missing_minutes;
+  std::optional<double> rth_open;
+  std::optional<double> rth_close;
 };
 
 /**

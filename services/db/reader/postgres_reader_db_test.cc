@@ -20,6 +20,7 @@
 #include "services/db/pg/connection.h"
 #include "services/db/pg/query.h"
 #include "services/db/postgres_database.h"
+#include "services/db/schema/market_hours.h"
 #include "services/db/schema/schema.h"
 #include "services/mock_security.h"
 #include "time/conversion.h"
@@ -127,7 +128,8 @@ protected:
 
     pg::unique_conn admin_conn = pg::connect(options);
     pg::execute(
-        *admin_conn, R"sql(TRUNCATE candles, market, trades, auth_tokens)sql");
+        *admin_conn,
+        R"sql(TRUNCATE candles, market, market_hours, trades, auth_tokens)sql");
 
     _reader = std::make_unique<postgres_reader_db>(options);
   }
@@ -675,6 +677,82 @@ TEST_F(PostgresReaderDbTest, ReadsAllowlistedSchemaMetadataAndExcludesAuth) {
            "enum_actions",
            "howling_version"}));
   EXPECT_THAT(table_names, Not(Contains("auth_tokens")));
+}
+
+TEST_F(
+    PostgresReaderDbTest, ReadsTradingSummaryWithRthMetricsAndMissingMinutes) {
+  // Without market_hours, RTH metrics must remain unset.
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{60}, 100.0, 101.0, 102.0, 99.0, 100))
+      .get();
+  std::vector<trading_summary_row> no_hours =
+      _reader->read_trading_summary(summary_query{.symbol = stock::NVDA});
+  ASSERT_EQ(no_hours.size(), 1u);
+  EXPECT_FALSE(no_hours[0].rth_candle_count.has_value());
+  EXPECT_FALSE(no_hours[0].rth_missing_minutes.has_value());
+  EXPECT_FALSE(no_hours[0].rth_open.has_value());
+  EXPECT_FALSE(no_hours[0].rth_close.has_value());
+
+  // Persist a 5-minute RTH session [BASE_TIME + 120s, BASE_TIME + 420s).
+  _writer
+      ->save_market_hours(
+          storage::market_hours{
+              .market_date = "2026-12-23",
+              .market_opened_at = BASE_TIME + seconds{120},
+              .market_closed_at = BASE_TIME + seconds{420}})
+      .get();
+
+  // Save 3 of the 5 expected RTH minutes (missing +240s and +300s) plus a
+  // post-market candle at +420s (at market_closed_at, outside RTH).
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{120}, 110.0, 111.0, 112.0, 109.0, 50))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{180}, 111.0, 113.0, 114.0, 110.0, 60))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{360}, 113.0, 115.0, 116.0, 112.0, 70))
+      .get();
+  _writer
+      ->save(
+          stock::NVDA,
+          make_candle(BASE_TIME + seconds{420}, 115.0, 120.0, 121.0, 114.0, 80))
+      .get();
+
+  std::vector<trading_summary_row> full = _reader->read_trading_summary(
+      summary_query{
+          .symbol = stock::NVDA,
+          .start_time = BASE_TIME,
+          .end_time = BASE_TIME + seconds{480}});
+  ASSERT_EQ(full.size(), 1u);
+  EXPECT_EQ(full[0].candle_count, 5);
+  EXPECT_EQ(full[0].open, 100.0);
+  EXPECT_EQ(full[0].close, 120.0);
+  EXPECT_EQ(full[0].rth_candle_count, 3);
+  EXPECT_EQ(full[0].rth_missing_minutes, 2);
+  EXPECT_EQ(full[0].rth_open, 110.0);
+  EXPECT_EQ(full[0].rth_close, 115.0);
+
+  // Clipped sub-window [BASE_TIME + 120s, BASE_TIME + 300s) expects 3 minutes
+  // and has 2 candles (+120s, +180s) -> 1 missing minute.
+  std::vector<trading_summary_row> clipped = _reader->read_trading_summary(
+      summary_query{
+          .symbol = stock::NVDA,
+          .start_time = BASE_TIME + seconds{120},
+          .end_time = BASE_TIME + seconds{300}});
+  ASSERT_EQ(clipped.size(), 1u);
+  EXPECT_EQ(clipped[0].rth_candle_count, 2);
+  EXPECT_EQ(clipped[0].rth_missing_minutes, 1);
+  EXPECT_EQ(clipped[0].rth_open, 110.0);
+  EXPECT_EQ(clipped[0].rth_close, 113.0);
 }
 
 } // namespace
