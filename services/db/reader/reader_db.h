@@ -180,6 +180,40 @@ struct trading_summary_row {
 };
 
 /**
+ * @brief Filter and pagination parameters for reading equity market hours.
+ *
+ * Date bounds are inclusive `YYYY-MM-DD` strings (`America/New_York` trading
+ * dates): `market_date >= start_date` and `market_date <= end_date`.
+ */
+struct market_hours_query {
+  std::optional<std::string> start_date;
+  std::optional<std::string> end_date;
+  sort_order order = sort_order::DESCENDING;
+  int32_t limit = DEFAULT_QUERY_LIMIT;
+  int32_t offset = 0;
+};
+
+/**
+ * @brief Equity market session hours for a single trading date.
+ */
+struct market_hours_row {
+  std::string market_date;
+  std::optional<std::chrono::system_clock::time_point> market_opened_at;
+  std::optional<std::chrono::system_clock::time_point> market_closed_at;
+  std::optional<std::chrono::system_clock::time_point> pre_market_opened_at;
+  std::optional<std::chrono::system_clock::time_point> after_hours_closed_at;
+  std::chrono::system_clock::time_point updated_at;
+};
+
+/**
+ * @brief Paginated result of a market hours query.
+ */
+struct market_hours_page {
+  std::vector<market_hours_row> rows;
+  bool has_more = false;
+};
+
+/**
  * @brief Per-symbol timestamp coverage and trade count metadata.
  */
 struct symbol_metadata {
@@ -275,6 +309,12 @@ public:
    */
   [[nodiscard]] virtual std::vector<trading_summary_row>
   read_trading_summary(const summary_query& query) = 0;
+
+  /**
+   * @brief Reads equity market session hours matching optional date bounds.
+   */
+  [[nodiscard]] virtual market_hours_page
+  read_market_hours(const market_hours_query& query) = 0;
 
   /**
    * @brief Reads per-symbol timestamp bounds, trade counts, and approximate

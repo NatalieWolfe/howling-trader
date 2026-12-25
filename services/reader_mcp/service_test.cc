@@ -63,7 +63,7 @@ TEST_F(ReaderMcpServiceTest, InitializeAndListsExposeAllToolsAndResources) {
       R"json({"jsonrpc":"2.0","id":2,"method":"tools/list"})json");
   ASSERT_TRUE(tools_list.has_response());
   const Json::Value& tools = (*tools_list.response)["result"]["tools"];
-  ASSERT_EQ(tools.size(), 4U);
+  ASSERT_EQ(tools.size(), 5U);
   std::set<std::string> tool_names;
   for (const Json::Value& tool : tools) {
     tool_names.insert(tool["name"].asString());
@@ -74,6 +74,7 @@ TEST_F(ReaderMcpServiceTest, InitializeAndListsExposeAllToolsAndResources) {
       (std::set<std::string>{
           "get_candles",
           "get_market_data",
+          "get_market_hours",
           "get_trades",
           "get_trading_summary"}));
 

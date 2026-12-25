@@ -88,6 +88,35 @@ cc_test(
 )
 
 cc_library(
+    name = "get_market_hours_handler",
+    srcs = ["get_market_hours_handler.cc"],
+    hdrs = ["get_market_hours_handler.h"],
+    deps = [
+        ":validation",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:format",
+        "//strings:json",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "get_market_hours_handler_test",
+    srcs = ["get_market_hours_handler_test.cc"],
+    deps = [
+        ":get_market_hours_handler",
+        ":validation",
+        "//services/db/reader:mock_reader_db",
+        "//services/db/reader:reader_db",
+        "//services/mcp:tool_handler",
+        "//strings:json",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
+cc_library(
     name = "get_trades_handler",
     srcs = ["get_trades_handler.cc"],
     hdrs = ["get_trades_handler.h"],

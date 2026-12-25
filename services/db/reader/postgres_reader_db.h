@@ -34,6 +34,8 @@ public:
   [[nodiscard]] trade_page read_trades(const trade_query& query) override;
   [[nodiscard]] std::vector<trading_summary_row>
   read_trading_summary(const summary_query& query) override;
+  [[nodiscard]] market_hours_page
+  read_market_hours(const market_hours_query& query) override;
   [[nodiscard]] symbols_metadata read_symbols_metadata() override;
   [[nodiscard]] std::vector<action_info> read_actions_metadata() override;
   [[nodiscard]] schema_metadata read_schema_metadata() override;

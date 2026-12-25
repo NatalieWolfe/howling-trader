@@ -166,5 +166,38 @@ TEST(ValidationTest, SchemaHelpersBuildStrictMetadata) {
   EXPECT_EQ(schema["properties"]["order"]["default"].asString(), "desc");
 }
 
+TEST(ValidationTest, ParseDateRangeValidatesFormatCalendarAndOrder) {
+  Json::Value valid(Json::objectValue);
+  valid["start_date"] = "2026-12-23";
+  valid["end_date"] = "2026-12-24";
+  const auto [start_date, end_date] = parse_date_range(valid);
+  EXPECT_EQ(start_date, "2026-12-23");
+  EXPECT_EQ(end_date, "2026-12-24");
+
+  Json::Value unset(Json::objectValue);
+  unset["start_date"] = Json::Value(Json::nullValue);
+  unset["end_date"] = Json::Value(Json::nullValue);
+  const auto [null_start, null_end] = parse_date_range(unset);
+  EXPECT_EQ(null_start, std::nullopt);
+  EXPECT_EQ(null_end, std::nullopt);
+
+  for (const char* bad :
+       {"2026-1-01", "2026/01/01", "2026-02-29", "2026-13-01", "not-a-date"}) {
+    Json::Value invalid(Json::objectValue);
+    invalid["start_date"] = bad;
+    EXPECT_THROW((void)parse_date_range(invalid), mcp::tool_error);
+  }
+
+  Json::Value inverted(Json::objectValue);
+  inverted["start_date"] = "2026-12-25";
+  inverted["end_date"] = "2026-12-24";
+  EXPECT_THROW((void)parse_date_range(inverted), mcp::tool_error);
+
+  Json::Value properties(Json::objectValue);
+  add_date_range_schema(properties);
+  EXPECT_EQ(properties["start_date"]["format"].asString(), "date");
+  EXPECT_EQ(properties["end_date"]["format"].asString(), "date");
+}
+
 } // namespace
 } // namespace howling::reader_mcp

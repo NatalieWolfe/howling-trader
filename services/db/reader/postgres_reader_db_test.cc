@@ -20,6 +20,7 @@
 #include "services/db/pg/connection.h"
 #include "services/db/pg/query.h"
 #include "services/db/postgres_database.h"
+#include "services/db/schema/market_hours.h"
 #include "services/db/schema/schema.h"
 #include "services/mock_security.h"
 #include "time/conversion.h"
@@ -127,7 +128,8 @@ protected:
 
     pg::unique_conn admin_conn = pg::connect(options);
     pg::execute(
-        *admin_conn, R"sql(TRUNCATE candles, market, trades, auth_tokens)sql");
+        *admin_conn,
+        R"sql(TRUNCATE candles, market, market_hours, trades, auth_tokens)sql");
 
     _reader = std::make_unique<postgres_reader_db>(options);
   }
@@ -669,12 +671,66 @@ TEST_F(PostgresReaderDbTest, ReadsAllowlistedSchemaMetadataAndExcludesAuth) {
       IsSupersetOf(
           {"candles",
            "market",
+           "market_hours",
            "trades",
            "v_trades",
            "enum_symbols",
            "enum_actions",
            "howling_version"}));
   EXPECT_THAT(table_names, Not(Contains("auth_tokens")));
+}
+
+TEST_F(PostgresReaderDbTest, ReadsMarketHoursWithDateFiltersAndPagination) {
+  _writer
+      ->save_market_hours(
+          storage::market_hours{
+              .market_date = "2026-12-23",
+              .market_opened_at = BASE_TIME,
+              .market_closed_at = BASE_TIME + seconds{23400},
+              .pre_market_opened_at = BASE_TIME - seconds{19800},
+              .after_hours_closed_at = BASE_TIME + seconds{37800}})
+      .get();
+  _writer
+      ->save_market_hours(
+          storage::market_hours{
+              .market_date = "2026-12-24",
+              .market_opened_at = BASE_TIME + seconds{86400},
+              .market_closed_at = BASE_TIME + seconds{99000}})
+      .get();
+  _writer->save_market_hours(storage::market_hours{.market_date = "2026-12-25"})
+      .get();
+
+  market_hours_page first_page = _reader->read_market_hours(
+      market_hours_query{
+          .start_date = "2026-12-23",
+          .end_date = "2026-12-25",
+          .order = sort_order::ASCENDING,
+          .limit = 2,
+          .offset = 0});
+  ASSERT_EQ(first_page.rows.size(), 2u);
+  EXPECT_TRUE(first_page.has_more);
+  EXPECT_EQ(first_page.rows[0].market_date, "2026-12-23");
+  EXPECT_EQ(first_page.rows[0].market_opened_at, BASE_TIME);
+  EXPECT_EQ(first_page.rows[0].market_closed_at, BASE_TIME + seconds{23400});
+  EXPECT_EQ(
+      first_page.rows[0].pre_market_opened_at, BASE_TIME - seconds{19800});
+  EXPECT_EQ(
+      first_page.rows[0].after_hours_closed_at, BASE_TIME + seconds{37800});
+  EXPECT_EQ(first_page.rows[1].market_date, "2026-12-24");
+  EXPECT_FALSE(first_page.rows[1].pre_market_opened_at.has_value());
+
+  market_hours_page second_page = _reader->read_market_hours(
+      market_hours_query{
+          .start_date = "2026-12-23",
+          .end_date = "2026-12-25",
+          .order = sort_order::ASCENDING,
+          .limit = 2,
+          .offset = 2});
+  ASSERT_EQ(second_page.rows.size(), 1u);
+  EXPECT_FALSE(second_page.has_more);
+  EXPECT_EQ(second_page.rows[0].market_date, "2026-12-25");
+  EXPECT_FALSE(second_page.rows[0].market_opened_at.has_value());
+  EXPECT_FALSE(second_page.rows[0].market_closed_at.has_value());
 }
 
 } // namespace

@@ -500,12 +500,55 @@ TEST(ReaderSqlBuilderTest, SchemaMetadataQueryAllowlistsTablesAndExcludesAuth) {
   std::string_view schema_sql = reader_internal::schema_columns_sql();
   EXPECT_THAT(schema_sql, HasSubstr("'candles'"));
   EXPECT_THAT(schema_sql, HasSubstr("'market'"));
+  EXPECT_THAT(schema_sql, HasSubstr("'market_hours'"));
   EXPECT_THAT(schema_sql, HasSubstr("'trades'"));
   EXPECT_THAT(schema_sql, HasSubstr("'v_trades'"));
   EXPECT_THAT(schema_sql, HasSubstr("'enum_symbols'"));
   EXPECT_THAT(schema_sql, HasSubstr("'enum_actions'"));
   EXPECT_THAT(schema_sql, HasSubstr("'howling_version'"));
   EXPECT_THAT(schema_sql, Not(HasSubstr("auth_tokens")));
+}
+
+TEST(ReaderSqlBuilderTest, BuildsMarketHoursSqlWithDateRangesAndPagination) {
+  market_hours_query full_query{
+      .start_date = "2026-12-22",
+      .end_date = "2026-12-25",
+      .order = sort_order::ASCENDING,
+      .limit = 10,
+      .offset = 2};
+  reader_internal::built_query full_built =
+      reader_internal::build_market_hours_sql(full_query);
+  EXPECT_THAT(full_built.sql, HasSubstr("FROM market_hours"));
+  EXPECT_THAT(full_built.sql, HasSubstr("AND market_date BETWEEN $1 AND $2"));
+  EXPECT_THAT(
+      full_built.sql, HasSubstr("ORDER BY market_date ASC LIMIT $3 OFFSET $4"));
+  ASSERT_EQ(full_built.params.count(), 4);
+  EXPECT_EQ(bound_view(full_built.params, 0), "2026-12-22");
+  EXPECT_EQ(bound_view(full_built.params, 1), "2026-12-25");
+  EXPECT_EQ(
+      pg::decode_int64(
+          bound_view(full_built.params, 2), full_built.params.types()[2]),
+      11);
+  EXPECT_EQ(
+      pg::decode_int64(
+          bound_view(full_built.params, 3), full_built.params.types()[3]),
+      2);
+
+  market_hours_query start_only{.start_date = "2026-12-23", .limit = 5};
+  reader_internal::built_query start_built =
+      reader_internal::build_market_hours_sql(start_only);
+  EXPECT_THAT(start_built.sql, HasSubstr("AND market_date >= $1"));
+  EXPECT_THAT(start_built.sql, HasSubstr("ORDER BY market_date DESC"));
+
+  market_hours_query end_only{.end_date = "2026-12-23", .limit = 5};
+  reader_internal::built_query end_built =
+      reader_internal::build_market_hours_sql(end_only);
+  EXPECT_THAT(end_built.sql, HasSubstr("AND market_date <= $1"));
+
+  market_hours_query bad_limit{.limit = 0};
+  EXPECT_THROW(
+      (void)reader_internal::build_market_hours_sql(bad_limit),
+      std::invalid_argument);
 }
 
 } // namespace

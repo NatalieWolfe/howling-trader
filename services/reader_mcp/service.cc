@@ -9,6 +9,7 @@
 #include "services/reader_mcp/handlers/actions_resource_handler.h"
 #include "services/reader_mcp/handlers/get_candles_handler.h"
 #include "services/reader_mcp/handlers/get_market_data_handler.h"
+#include "services/reader_mcp/handlers/get_market_hours_handler.h"
 #include "services/reader_mcp/handlers/get_trades_handler.h"
 #include "services/reader_mcp/handlers/get_trading_summary_handler.h"
 #include "services/reader_mcp/handlers/schema_resource_handler.h"
@@ -24,7 +25,8 @@ constexpr std::string_view SERVER_INSTRUCTIONS =
     "to discover active symbols and time bounds (or howling://actions and "
     "howling://schema for metadata), call get_trading_summary for a session "
     "overview, then drill down with get_trades, get_candles (use "
-    "bucket_seconds for multi-day ranges), or get_market_data. Conventions: "
+    "bucket_seconds for multi-day ranges), get_market_data, or "
+    "get_market_hours (session open/close and holiday closures). Conventions: "
     "symbol and action are case-sensitive uppercase enum names (e.g. NVDA, "
     "BUY, SELL, HOLD); timestamps require an ISO-8601 timezone offset (Z or "
     "+/-HH:MM); paginated tools default to limit=100 (max 1000) with offset "
@@ -40,6 +42,8 @@ reader_mcp_service::reader_mcp_service(reader_db_pool& db_pool)
               .instructions = std::string(SERVER_INSTRUCTIONS)}) {
   _dispatcher.register_tool(std::make_unique<get_candles_handler>(db_pool));
   _dispatcher.register_tool(std::make_unique<get_market_data_handler>(db_pool));
+  _dispatcher.register_tool(
+      std::make_unique<get_market_hours_handler>(db_pool));
   _dispatcher.register_tool(std::make_unique<get_trades_handler>(db_pool));
   _dispatcher.register_tool(
       std::make_unique<get_trading_summary_handler>(db_pool));

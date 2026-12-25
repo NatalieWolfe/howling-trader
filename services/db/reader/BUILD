@@ -43,6 +43,7 @@ cc_binary(
         "//services/db/pg:connection",
         "//services/db/pg:query",
         "//services/db/schema",
+        "//services/db/schema:market_hours",
         "//time:conversion",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/flags:parse",
