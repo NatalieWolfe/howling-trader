@@ -677,6 +677,87 @@ TEST_F(PostgresReaderDbTest, ReadsAllowlistedSchemaMetadataAndExcludesAuth) {
   EXPECT_THAT(table_names, Not(Contains("auth_tokens")));
 }
 
+TEST_F(PostgresReaderDbTest, ReadsMarketDataWithCarryForwardReconstruction) {
+  // Tick 0 (before window): establishes initial bid/ask/last.
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{10}, 100.0, 200, 100.5, 300, 0.0, 0))
+      .get();
+  // Tick 1 (in window): only ask updates; bid/lots remain 0 in raw delta.
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{20}, 0.0, 0, 100.4, 150, 0.0, 0))
+      .get();
+  // Tick 2 (in window): only last trades; bid/ask remain 0 in raw delta.
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{30}, 0.0, 0, 0.0, 0, 100.25, 50))
+      .get();
+  // Tick 3 (in window): bid updates; ask/last remain 0 in raw delta.
+  _writer
+      ->save(make_market(
+          stock::NVDA, BASE_TIME + seconds{40}, 100.1, 400, 0.0, 0, 0.0, 0))
+      .get();
+
+  // Default mode preserves raw delta zeros.
+  market_page raw_page = _reader->read_market_data(
+      market_query{
+          .symbol = stock::NVDA,
+          .start_time = BASE_TIME + seconds{20},
+          .order = sort_order::ASCENDING,
+          .limit = 10});
+  ASSERT_EQ(raw_page.rows.size(), 3u);
+  EXPECT_DOUBLE_EQ(raw_page.rows[0].bid, 0.0);
+  EXPECT_DOUBLE_EQ(raw_page.rows[1].ask, 0.0);
+
+  // Carry-forward ASC seeds from tick 0 and propagates forward.
+  market_page asc_page = _reader->read_market_data(
+      market_query{
+          .symbol = stock::NVDA,
+          .start_time = BASE_TIME + seconds{20},
+          .order = sort_order::ASCENDING,
+          .limit = 2,
+          .offset = 0,
+          .carry_forward = true});
+  ASSERT_EQ(asc_page.rows.size(), 2u);
+  EXPECT_TRUE(asc_page.has_more);
+  EXPECT_DOUBLE_EQ(asc_page.rows[0].bid, 100.0);
+  EXPECT_EQ(asc_page.rows[0].bid_lots, 200);
+  EXPECT_DOUBLE_EQ(asc_page.rows[0].ask, 100.4);
+  EXPECT_EQ(asc_page.rows[0].ask_lots, 150);
+  EXPECT_DOUBLE_EQ(asc_page.rows[0].last, 0.0);
+  EXPECT_EQ(asc_page.rows[0].last_lots, 0);
+
+  EXPECT_DOUBLE_EQ(asc_page.rows[1].bid, 100.0);
+  EXPECT_DOUBLE_EQ(asc_page.rows[1].ask, 100.4);
+  EXPECT_DOUBLE_EQ(asc_page.rows[1].last, 100.25);
+  EXPECT_EQ(asc_page.rows[1].last_lots, 50);
+
+  // Carry-forward DESC with pagination still reconstructs accurately.
+  market_page desc_page = _reader->read_market_data(
+      market_query{
+          .symbol = stock::NVDA,
+          .order = sort_order::DESCENDING,
+          .limit = 2,
+          .offset = 0,
+          .carry_forward = true});
+  ASSERT_EQ(desc_page.rows.size(), 2u);
+  EXPECT_TRUE(desc_page.has_more);
+  // Most recent row (tick 3) has bid=100.1, ask=100.4, last=100.25.
+  EXPECT_EQ(desc_page.rows[0].emitted_at, BASE_TIME + seconds{40});
+  EXPECT_DOUBLE_EQ(desc_page.rows[0].bid, 100.1);
+  EXPECT_EQ(desc_page.rows[0].bid_lots, 400);
+  EXPECT_DOUBLE_EQ(desc_page.rows[0].ask, 100.4);
+  EXPECT_EQ(desc_page.rows[0].ask_lots, 150);
+  EXPECT_DOUBLE_EQ(desc_page.rows[0].last, 100.25);
+  EXPECT_EQ(desc_page.rows[0].last_lots, 50);
+  // Second row (tick 2) still has bid=100.0 from tick 0.
+  EXPECT_EQ(desc_page.rows[1].emitted_at, BASE_TIME + seconds{30});
+  EXPECT_DOUBLE_EQ(desc_page.rows[1].bid, 100.0);
+  EXPECT_DOUBLE_EQ(desc_page.rows[1].ask, 100.4);
+  EXPECT_DOUBLE_EQ(desc_page.rows[1].last, 100.25);
+}
+
 } // namespace
 } // namespace howling
 

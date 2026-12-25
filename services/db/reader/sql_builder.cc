@@ -153,15 +153,134 @@ built_query build_candles_sql(const candle_query& query) {
 }
 
 built_query build_market_data_sql(const market_query& query) {
+  if (!query.carry_forward) {
+    query_builder builder{R"sql(
+      SELECT
+        symbol, emitted_at, bid, bid_lots, ask, ask_lots, last, last_lots
+      FROM market
+      WHERE symbol = $1)sql"};
+    builder.bind(static_cast<int32_t>(query.symbol))
+        .append_time_range("emitted_at", query.start_time, query.end_time)
+        .append_order_by("emitted_at", query.order)
+        .append_pagination(query.limit, query.offset);
+    return builder.finish();
+  }
+
   query_builder builder{R"sql(
-    SELECT
-      symbol, emitted_at, bid, bid_lots, ask, ask_lots, last, last_lots
-    FROM market
-    WHERE symbol = $1)sql"};
+    WITH page AS (
+      SELECT
+        symbol, emitted_at, bid, bid_lots, ask, ask_lots, last, last_lots
+      FROM market
+      WHERE symbol = $1)sql"};
   builder.bind(static_cast<int32_t>(query.symbol))
       .append_time_range("emitted_at", query.start_time, query.end_time)
       .append_order_by("emitted_at", query.order)
       .append_pagination(query.limit, query.offset);
+  builder.append(
+      std::format(
+          R"sql(
+    ),
+    seed AS (
+      SELECT
+        (SELECT m.bid FROM market m
+          WHERE m.symbol = $1 AND m.emitted_at < b.min_ts AND m.bid > 0
+          ORDER BY m.emitted_at DESC LIMIT 1) AS bid,
+        (SELECT m.bid_lots FROM market m
+          WHERE m.symbol = $1 AND m.emitted_at < b.min_ts AND m.bid_lots > 0
+          ORDER BY m.emitted_at DESC LIMIT 1) AS bid_lots,
+        (SELECT m.ask FROM market m
+          WHERE m.symbol = $1 AND m.emitted_at < b.min_ts AND m.ask > 0
+          ORDER BY m.emitted_at DESC LIMIT 1) AS ask,
+        (SELECT m.ask_lots FROM market m
+          WHERE m.symbol = $1 AND m.emitted_at < b.min_ts AND m.ask_lots > 0
+          ORDER BY m.emitted_at DESC LIMIT 1) AS ask_lots,
+        (SELECT m.last FROM market m
+          WHERE m.symbol = $1 AND m.emitted_at < b.min_ts AND m.last > 0
+          ORDER BY m.emitted_at DESC LIMIT 1) AS last,
+        (SELECT m.last_lots FROM market m
+          WHERE m.symbol = $1 AND m.emitted_at < b.min_ts AND m.last_lots > 0
+          ORDER BY m.emitted_at DESC LIMIT 1) AS last_lots
+      FROM (SELECT MIN(emitted_at) AS min_ts FROM page) b
+    ),
+    grouped AS (
+      SELECT
+        p.symbol,
+        p.emitted_at,
+        p.bid,
+        p.bid_lots,
+        p.ask,
+        p.ask_lots,
+        p.last,
+        p.last_lots,
+        COUNT(*) FILTER (WHERE p.bid > 0)
+          OVER (ORDER BY p.emitted_at ASC) AS bid_grp,
+        COUNT(*) FILTER (WHERE p.bid_lots > 0)
+          OVER (ORDER BY p.emitted_at ASC) AS bid_lots_grp,
+        COUNT(*) FILTER (WHERE p.ask > 0)
+          OVER (ORDER BY p.emitted_at ASC) AS ask_grp,
+        COUNT(*) FILTER (WHERE p.ask_lots > 0)
+          OVER (ORDER BY p.emitted_at ASC) AS ask_lots_grp,
+        COUNT(*) FILTER (WHERE p.last > 0)
+          OVER (ORDER BY p.emitted_at ASC) AS last_grp,
+        COUNT(*) FILTER (WHERE p.last_lots > 0)
+          OVER (ORDER BY p.emitted_at ASC) AS last_lots_grp
+      FROM page p
+    )
+    SELECT
+      g.symbol,
+      g.emitted_at,
+      COALESCE(
+        CASE WHEN g.bid_grp > 0 THEN
+          FIRST_VALUE(g.bid)
+            OVER (PARTITION BY g.bid_grp ORDER BY g.emitted_at ASC)
+        END,
+        s.bid,
+        0.0
+      )::DOUBLE PRECISION AS bid,
+      COALESCE(
+        CASE WHEN g.bid_lots_grp > 0 THEN
+          FIRST_VALUE(g.bid_lots)
+            OVER (PARTITION BY g.bid_lots_grp ORDER BY g.emitted_at ASC)
+        END,
+        s.bid_lots,
+        0
+      )::BIGINT AS bid_lots,
+      COALESCE(
+        CASE WHEN g.ask_grp > 0 THEN
+          FIRST_VALUE(g.ask)
+            OVER (PARTITION BY g.ask_grp ORDER BY g.emitted_at ASC)
+        END,
+        s.ask,
+        0.0
+      )::DOUBLE PRECISION AS ask,
+      COALESCE(
+        CASE WHEN g.ask_lots_grp > 0 THEN
+          FIRST_VALUE(g.ask_lots)
+            OVER (PARTITION BY g.ask_lots_grp ORDER BY g.emitted_at ASC)
+        END,
+        s.ask_lots,
+        0
+      )::BIGINT AS ask_lots,
+      COALESCE(
+        CASE WHEN g.last_grp > 0 THEN
+          FIRST_VALUE(g.last)
+            OVER (PARTITION BY g.last_grp ORDER BY g.emitted_at ASC)
+        END,
+        s.last,
+        0.0
+      )::DOUBLE PRECISION AS last,
+      COALESCE(
+        CASE WHEN g.last_lots_grp > 0 THEN
+          FIRST_VALUE(g.last_lots)
+            OVER (PARTITION BY g.last_lots_grp ORDER BY g.emitted_at ASC)
+        END,
+        s.last_lots,
+        0
+      )::BIGINT AS last_lots
+    FROM grouped g
+    CROSS JOIN seed s
+    ORDER BY g.emitted_at {0})sql",
+          order_direction(query.order)));
   return builder.finish();
 }
 

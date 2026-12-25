@@ -23,7 +23,9 @@ std::string_view get_market_data_handler::name() const {
 }
 
 std::string_view get_market_data_handler::description() const {
-  return "Query Level-1 market quotes (bid, ask, last) for a stock symbol.";
+  return "Query Level-1 market quotes (bid, ask, last) for a stock symbol. "
+         "Raw quotes are delta-encoded (0.0 means unchanged); set "
+         "carry_forward=true to reconstruct active top-of-book values.";
 }
 
 Json::Value get_market_data_handler::input_schema() const {
@@ -33,6 +35,15 @@ Json::Value get_market_data_handler::input_schema() const {
       "Uppercase stock symbol enum name (e.g. NVDA, AAPL, AMD, MU, RIVN).");
   add_time_range_schema(properties);
   add_pagination_schema(properties);
+
+  Json::Value carry_forward(Json::objectValue);
+  carry_forward["type"] = "boolean";
+  carry_forward["default"] = false;
+  carry_forward["description"] =
+      "When true, carries forward the latest non-zero bid, ask, last, and lot "
+      "sizes across delta-encoded quote ticks (seeding from prior ticks before "
+      "the window).";
+  properties["carry_forward"] = std::move(carry_forward);
 
   return make_tool_input_schema(std::move(properties), {"symbol"});
 }
@@ -44,7 +55,13 @@ mcp::tool_annotations get_market_data_handler::annotations() const {
 mcp::tool_result get_market_data_handler::call(const Json::Value& arguments) {
   validate_allowed_arguments(
       arguments,
-      {"symbol", "start_time", "end_time", "limit", "offset", "order"});
+      {"symbol",
+       "start_time",
+       "end_time",
+       "limit",
+       "offset",
+       "order",
+       "carry_forward"});
 
   const std::string symbol_name = get_required_string(arguments, "symbol");
 
@@ -53,6 +70,8 @@ mcp::tool_result get_market_data_handler::call(const Json::Value& arguments) {
   std::tie(query.start_time, query.end_time) = parse_time_range(arguments);
   query.order = parse_sort_order(arguments);
   std::tie(query.limit, query.offset) = get_pagination(arguments);
+  query.carry_forward =
+      get_optional_bool(arguments, "carry_forward").value_or(false);
 
   const reader_db_pool::scoped_resource db = _db_pool.acquire();
   const market_page page = db->read_market_data(query);
@@ -78,6 +97,7 @@ mcp::tool_result get_market_data_handler::call(const Json::Value& arguments) {
   payload["limit"] = query.limit;
   payload["offset"] = query.offset;
   payload["has_more"] = page.has_more;
+  payload["carry_forward"] = query.carry_forward;
 
   return mcp::tool_result::ok(to_string(payload));
 }
