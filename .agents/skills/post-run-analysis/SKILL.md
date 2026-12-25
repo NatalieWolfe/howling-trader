@@ -28,6 +28,22 @@ rather than direct `psql` queries.
   `docker logs howling-reader_mcp-1 --tail 50` and report the failure to the
   wolf.
 
+## Helper Scripts
+
+Prefer the bundled scripts under `.agents/skills/post-run-analysis/scripts/`
+over writing ad-hoc Python or shell one-liners:
+
+- `.agents/skills/post-run-analysis/scripts/analyze_session.py` (`trades`,
+  `candles`, `fills`): Summarizes saved `howling-reader-mcp` JSON payloads
+  (round-trip P&L, candle gaps/OHLCV stats, and bid/ask fill quality with
+  delta-encoded quote reconstruction).
+- `.agents/skills/post-run-analysis/scripts/check_services.sh`: Runs read-only
+  container health checks and deduplicated log triage across deployed services.
+
+If you are running on an older branch that does not yet include these scripts,
+fall back to the direct `docker` and `curl` commands in Step 5 and manual
+inspection of the `howling-reader-mcp` responses.
+
 ## Step-by-Step Workflow
 
 Work broad-to-narrow so responses stay concise and focused:
@@ -54,21 +70,41 @@ Work broad-to-narrow so responses stay concise and focused:
      `symbol`, `action`, `dry_run`).
    - Use `order: "asc"` for chronological replay of entries and exits.
    - Paginate with `offset` when `has_more` is `true` (max `limit` is `1000`).
+   - Feed saved payloads to `analyze_session.py trades` when computing
+     chronological trade summaries or round-trip metrics.
 
 4. **Check price context and fill quality**
    - Call `get_candles` per symbol with `bucket_seconds` (for example `60` or
      `300` for an intraday session, or larger buckets for multi-day windows) to
      keep payloads compact while inspecting trend, volatility, and session
-     highs/lows.
+     highs/lows (or summarize via `analyze_session.py candles`).
    - Call `get_market_data` around specific trade timestamps when checking
-     bid/ask spread or execution slippage.
+     bid/ask spread or execution slippage (use `analyze_session.py fills` to
+     carry forward delta-encoded quotes automatically).
 
 5. **Inspect service logs for errors and warnings (read-only)**
-   - Check container status/restarts (`docker ps -a --filter name=howling-`)
-     and scan logs from the run across services (`executor`, `auth_service`,
-     `auth_refresh`, `reader_mcp`, `simulation_service`, `proxy`, `bao`,
-     `postgres`) for errors, warnings, reconnects, failed requests, or
-     unexpected shutdowns.
+   - Run `.agents/skills/post-run-analysis/scripts/check_services.sh` when
+     available. It reports container status/restarts and deduplicates
+     repetitive warnings (such as `telegram_poller.cc:349` polling/reconnect
+     errors) while surfacing novel errors.
+   - If running direct commands, check container status/restarts with
+     `docker ps -a --filter name=howling-` (plus `den-gateway`) and inspect
+     logs across the deployed persistent containers: `howling-auth_service-1`,
+     `howling-simulation_service-1`, `howling-reader_mcp-1`,
+     `howling-schema_upgrade-1`, `howling-postgres-1`, `howling-bao-1`,
+     `howling-grafana`, and `den-gateway`.
+   - `executor` and `auth_refresh` are ephemeral Compose profile containers
+     (`docker compose run --rm`) launched by the operator's user `systemd`
+     timers: `howling-execute.service`,
+     `howling-auth-refresh-morning.service`, and
+     `howling-auth-refresh-evening.service`.
+   - When running as an isolated agent user without `systemd-journal` access,
+     `journalctl --user` returns `-- No entries --`. Do not probe further;
+     report the journal boundary clearly and give the wolf the exact command to
+     run directly, e.g.:
+     `journalctl --user -u howling-execute.service --since "today" --no-pager`
+     (and `-u howling-auth-refresh-morning.service` /
+     `-u howling-auth-refresh-evening.service`).
    - Correlate log anomalies with candle/quote gaps or unexpected trade
      behavior, and flag concrete bugs or operational issues that may need
      fixing.
@@ -78,6 +114,61 @@ Work broad-to-narrow so responses stay concise and focused:
      dry-run), per-symbol activity, notable trades or missed opportunities,
      data quality observations (candle/quote gaps), service errors/warnings
      requiring attention, and any follow-up fixes or actions.
+
+## Expected Session Landmarks
+
+Keep these built-in schedule boundaries in mind when interpreting trade timing
+and session duration:
+
+- **Executor lifecycle (`infrastructure/systemd/howling-execute.timer`,
+  `howling_tools/market_calendar.cc`):** Launches at `09:00 ET` (Mon–Fri) and
+  continues collecting market data until `market_closed_at + 1h` (e.g.,
+  `17:00 ET` on a normal `16:00 ET` regular close).
+- **Trading windows (`data/analyzers/market_hours.h`):**
+  `market_hours_analyzer` enforces these default Eastern Time landmarks:
+  - **Before `10:00 ET` (`open_hour`):** Opening buffer; emits `HOLD (1.0)` and
+    blocks entries.
+  - **`10:00–14:00 ET`:** Regular mid-day trading window (`NO_ACTION`).
+  - **`14:00–15:00 ET` (`taper_start_hour` to `buy_cutoff_hour`):** Linearly
+    tapers buy confidence (`HOLD` ramps from `0.0` to `1.0`).
+  - **`15:00–15:30 ET` (`buy_cutoff_hour` to `close_hour`):** Wind-down window;
+    emits `HOLD (1.0)` and blocks all new buys.
+  - **`15:30 ET` onward (`close_hour`):** Force-liquidates remaining open
+    positions (`SELL (1.0)` when holding shares, `HOLD` otherwise).
+- **Early closes & holidays:** Call `get_market_hours` on `howling-reader-mcp`
+  (once deployed) to confirm early closes and market holidays directly instead
+  of assuming a `16:00 ET` close.
+
+## Response Schema & Data Quirks
+
+Exact JSON keys returned by `howling-reader-mcp`
+(`services/reader_mcp/handlers/`):
+
+- **`get_trades`:** Top-level `trades[]`, `count`, `limit`, `offset`,
+  `has_more`. Each item in `trades[]` contains:
+  `executed_at`, `symbol`, `action`, `price`, `quantity`, `confidence`,
+  `dry_run`.
+- **`get_candles`:** Top-level `symbol`, optional `bucket_seconds` (only when
+  requested), `candles[]`, `count`, `limit`, `offset`, `has_more`. Each item in
+  `candles[]` contains:
+  `symbol`, `opened_at`, `open`, `high`, `low`, `close`, `volume`,
+  `duration_us` (candle duration in microseconds, not `duration_seconds`).
+- **`get_market_data`:** Top-level `symbol`, `quotes[]`, `count`, `limit`,
+  `offset`, `has_more`. Each item in `quotes[]` contains:
+  `symbol`, `emitted_at`, `bid`, `bid_lots`, `ask`, `ask_lots`, `last`,
+  `last_lots`.
+  - **Delta-encoding quirk:** Raw Schwab Level-1 quotes are **delta-encoded**,
+    so `0.0` (and `0` lots) means the field was unchanged since the previous
+    tick rather than a zero price. Reconstruct top-of-book state by carrying
+    forward the latest non-zero values (via `analyze_session.py fills`, or by
+    passing `carry_forward: true` once available in `howling-reader-mcp`).
+- **`get_trading_summary`:** Top-level `start_time`, `end_time`, `summaries[]`.
+  Each item in `summaries[]` contains:
+  `symbol`, `total_trades`, `buy_count`, `sell_count`, `hold_count`,
+  `buy_quantity`, `sell_quantity`, `buy_notional`, `sell_notional`,
+  `dry_run_count`, `live_count`, `avg_confidence`, `first_trade_at`,
+  `last_trade_at`, `candle_count`, `open`, `close`, `high`, `low`,
+  `total_volume`.
 
 ## Input Conventions Quick Reference
 
